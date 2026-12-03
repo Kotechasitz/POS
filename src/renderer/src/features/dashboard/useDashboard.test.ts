@@ -40,6 +40,10 @@ const lowStock: ProductRecord[] = [
   }
 ]
 
+function mockOf(fn: unknown): ReturnType<typeof vi.fn> {
+  return fn as ReturnType<typeof vi.fn>
+}
+
 describe('useDashboard', () => {
   beforeEach(() => {
     window.api = {
@@ -68,30 +72,30 @@ describe('useDashboard', () => {
   it("defaults to period 'today' and loads all five data sources", async () => {
     const { result } = renderHook(() => useDashboard())
     expect(result.current.periodLoading).toBe(true)
-    expect(result.current.staticLoading).toBe(true)
+    expect(result.current.topProducts.loading).toBe(true)
+    expect(result.current.lowStock.loading).toBe(true)
     expect(result.current.period).toBe('today')
 
     await waitFor(() => expect(result.current.periodLoading).toBe(false))
-    await waitFor(() => expect(result.current.staticLoading).toBe(false))
+    await waitFor(() => expect(result.current.topProducts.loading).toBe(false))
+    await waitFor(() => expect(result.current.lowStock.loading).toBe(false))
     expect(result.current.stats).toEqual(todayStats)
     expect(result.current.statsPeriod).toBe('today')
     expect(result.current.chartData).toEqual(hourlyChart)
     expect(result.current.paymentBreakdown).toEqual(paymentBreakdown)
-    expect(result.current.topProducts).toEqual(topProducts)
-    expect(result.current.lowStockProducts).toEqual(lowStock)
+    expect(result.current.topProducts.data).toEqual(topProducts)
+    expect(result.current.lowStock.data).toEqual(lowStock)
     expect(result.current.periodError).toBeNull()
-    expect(result.current.staticError).toBeNull()
+    expect(result.current.topProducts.error).toBeNull()
+    expect(result.current.lowStock.error).toBeNull()
     // Called with the period AND a shared referenceDateIso string, so all
     // three period-scoped calls agree on "now".
     expect(window.api.dashboard.stats).toHaveBeenCalledWith('today', expect.any(String))
     expect(window.api.dashboard.chartData).toHaveBeenCalledWith('today', expect.any(String))
     expect(window.api.dashboard.paymentBreakdown).toHaveBeenCalledWith('today', expect.any(String))
-    const [statsPeriodArg, statsDateArg] = (window.api.dashboard.stats as ReturnType<typeof vi.fn>)
-      .mock.calls[0]
-    const [, chartDateArg] = (window.api.dashboard.chartData as ReturnType<typeof vi.fn>).mock
-      .calls[0]
-    const [, breakdownDateArg] = (window.api.dashboard.paymentBreakdown as ReturnType<typeof vi.fn>)
-      .mock.calls[0]
+    const [statsPeriodArg, statsDateArg] = mockOf(window.api.dashboard.stats).mock.calls[0]
+    const [, chartDateArg] = mockOf(window.api.dashboard.chartData).mock.calls[0]
+    const [, breakdownDateArg] = mockOf(window.api.dashboard.paymentBreakdown).mock.calls[0]
     expect(statsPeriodArg).toBe('today')
     expect(chartDateArg).toBe(statsDateArg)
     expect(breakdownDateArg).toBe(statsDateArg)
@@ -115,7 +119,7 @@ describe('useDashboard', () => {
   })
 
   it('surfaces a clean period-error message when a period-scoped source fails', async () => {
-    ;(window.api.dashboard.stats as ReturnType<typeof vi.fn>).mockRejectedValue(
+    mockOf(window.api.dashboard.stats).mockRejectedValue(
       new Error("Error invoking remote method 'dashboard:stats': Something broke")
     )
     const { result } = renderHook(() => useDashboard())
@@ -124,37 +128,63 @@ describe('useDashboard', () => {
     expect(result.current.periodError).toBe('Something broke')
   })
 
-  it('does not let a successful period fetch clobber a static-effect error', async () => {
-    ;(window.api.dashboard.topProducts as ReturnType<typeof vi.fn>).mockRejectedValue(
+  it('does not let a successful period fetch clobber a static-source error', async () => {
+    mockOf(window.api.dashboard.topProducts).mockRejectedValue(
       new Error("Error invoking remote method 'dashboard:topProducts': Static source broke")
     )
     const { result } = renderHook(() => useDashboard())
 
     await waitFor(() => expect(result.current.periodLoading).toBe(false))
-    await waitFor(() => expect(result.current.staticLoading).toBe(false))
+    await waitFor(() => expect(result.current.topProducts.loading).toBe(false))
     // The period effect (stats/chartData/paymentBreakdown) resolved successfully,
-    // but the static effect's failure must still be reflected, not silently
+    // but the static source's failure must still be reflected, not silently
     // cleared or masked by the period effect's own success.
-    expect(result.current.staticError).toBe('Static source broke')
+    expect(result.current.topProducts.error).toBe('Static source broke')
     expect(result.current.periodError).toBeNull()
-    expect(result.current.topProducts).toEqual([])
+    expect(result.current.topProducts.data).toEqual([])
     // The period side's success is untouched by the static side's failure.
     expect(result.current.stats).toEqual(todayStats)
   })
 
-  it('does not let a static-effect success clobber a period-effect error, and vice versa (both errors surface independently)', async () => {
-    ;(window.api.dashboard.stats as ReturnType<typeof vi.fn>).mockRejectedValue(
+  it('does not let a static-source success clobber a period-effect error, and vice versa (both errors surface independently)', async () => {
+    mockOf(window.api.dashboard.stats).mockRejectedValue(
       new Error("Error invoking remote method 'dashboard:stats': Period source broke")
     )
-    ;(window.api.dashboard.topProducts as ReturnType<typeof vi.fn>).mockRejectedValue(
+    mockOf(window.api.dashboard.topProducts).mockRejectedValue(
       new Error("Error invoking remote method 'dashboard:topProducts': Static source broke")
     )
     const { result } = renderHook(() => useDashboard())
 
     await waitFor(() => expect(result.current.periodLoading).toBe(false))
-    await waitFor(() => expect(result.current.staticLoading).toBe(false))
+    await waitFor(() => expect(result.current.topProducts.loading).toBe(false))
     expect(result.current.periodError).toBe('Period source broke')
-    expect(result.current.staticError).toBe('Static source broke')
+    expect(result.current.topProducts.error).toBe('Static source broke')
+  })
+
+  it('keeps the low-stock data when only top products fails, and vice versa (each static source has its own data and error)', async () => {
+    mockOf(window.api.dashboard.topProducts).mockRejectedValue(
+      new Error("Error invoking remote method 'dashboard:topProducts': top broke")
+    )
+    const { result } = renderHook(() => useDashboard())
+
+    await waitFor(() => expect(result.current.topProducts.loading).toBe(false))
+    await waitFor(() => expect(result.current.lowStock.loading).toBe(false))
+    expect(result.current.topProducts.error).toBe('top broke')
+    expect(result.current.lowStock.error).toBeNull()
+    expect(result.current.lowStock.data).toEqual(lowStock)
+  })
+
+  it('keeps the top-products data when only low stock fails', async () => {
+    mockOf(window.api.dashboard.lowStock).mockRejectedValue(
+      new Error("Error invoking remote method 'dashboard:lowStock': low broke")
+    )
+    const { result } = renderHook(() => useDashboard())
+
+    await waitFor(() => expect(result.current.topProducts.loading).toBe(false))
+    await waitFor(() => expect(result.current.lowStock.loading).toBe(false))
+    expect(result.current.lowStock.error).toBe('low broke')
+    expect(result.current.topProducts.error).toBeNull()
+    expect(result.current.topProducts.data).toEqual(topProducts)
   })
 
   it('does not overwrite stats/chartData/paymentBreakdown/statsPeriod when a period-switch fetch fails, so a consumer can detect the mismatch instead of showing stale data under the new label', async () => {
@@ -162,7 +192,7 @@ describe('useDashboard', () => {
     await waitFor(() => expect(result.current.stats).toEqual(todayStats))
     expect(result.current.statsPeriod).toBe('today')
 
-    ;(window.api.dashboard.stats as ReturnType<typeof vi.fn>).mockRejectedValue(
+    mockOf(window.api.dashboard.stats).mockRejectedValue(
       new Error("Error invoking remote method 'dashboard:stats': switch failed")
     )
     act(() => {
@@ -179,55 +209,104 @@ describe('useDashboard', () => {
     expect(result.current.stats).toEqual(todayStats)
   })
 
-  it('reloadStatic() re-fetches topProducts/lowStock and clears a prior staticError on success', async () => {
-    ;(window.api.dashboard.topProducts as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+  it('topProducts.retry() re-fetches only top products and clears its error on success, leaving low stock and the period data alone', async () => {
+    mockOf(window.api.dashboard.topProducts).mockRejectedValueOnce(
       new Error("Error invoking remote method 'dashboard:topProducts': Static source broke")
     )
     const { result } = renderHook(() => useDashboard())
 
-    await waitFor(() => expect(result.current.staticError).toBe('Static source broke'))
-    expect(result.current.topProducts).toEqual([])
+    await waitFor(() => expect(result.current.topProducts.error).toBe('Static source broke'))
+    await waitFor(() => expect(result.current.periodLoading).toBe(false))
+    await waitFor(() => expect(result.current.lowStock.loading).toBe(false))
+    expect(result.current.topProducts.data).toEqual([])
 
-    await act(async () => {
-      await result.current.reloadStatic()
+    act(() => {
+      result.current.topProducts.retry()
     })
 
-    expect(result.current.staticError).toBeNull()
-    expect(result.current.topProducts).toEqual(topProducts)
-    expect(result.current.lowStockProducts).toEqual(lowStock)
+    await waitFor(() => expect(result.current.topProducts.data).toEqual(topProducts))
+    expect(result.current.topProducts.error).toBeNull()
+    expect(result.current.topProducts.loading).toBe(false)
     // The one-off rejection only fires once (mockRejectedValueOnce) — the
     // retry's second call succeeds against the default mock.
     expect(window.api.dashboard.topProducts).toHaveBeenCalledTimes(2)
+    // The source that didn't fail isn't refetched and keeps its data.
+    expect(window.api.dashboard.lowStock).toHaveBeenCalledTimes(1)
+    expect(result.current.lowStock.data).toEqual(lowStock)
+    // Retry doesn't touch the period-scoped sources either.
+    expect(window.api.dashboard.stats).toHaveBeenCalledTimes(1)
+    expect(window.api.dashboard.chartData).toHaveBeenCalledTimes(1)
+    expect(window.api.dashboard.paymentBreakdown).toHaveBeenCalledTimes(1)
+    expect(result.current.stats).toEqual(todayStats)
   })
 
-  it('reloadStatic() sets staticLoading true for the duration of the retry', async () => {
-    const { result } = renderHook(() => useDashboard())
-    await waitFor(() => expect(result.current.staticLoading).toBe(false))
-
-    let resolveTopProducts!: (value: TopProduct[]) => void
-    ;(window.api.dashboard.topProducts as ReturnType<typeof vi.fn>).mockImplementation(
-      () =>
-        new Promise<TopProduct[]>((resolve) => {
-          resolveTopProducts = resolve
-        })
+  it('lowStock.retry() re-fetches only low stock', async () => {
+    mockOf(window.api.dashboard.lowStock).mockRejectedValueOnce(
+      new Error("Error invoking remote method 'dashboard:lowStock': low broke")
     )
+    const { result } = renderHook(() => useDashboard())
+    await waitFor(() => expect(result.current.lowStock.error).toBe('low broke'))
+    await waitFor(() => expect(result.current.topProducts.loading).toBe(false))
 
-    let retryPromise!: Promise<void>
     act(() => {
-      retryPromise = result.current.reloadStatic()
+      result.current.lowStock.retry()
     })
-    expect(result.current.staticLoading).toBe(true)
+
+    await waitFor(() => expect(result.current.lowStock.data).toEqual(lowStock))
+    expect(result.current.lowStock.error).toBeNull()
+    expect(window.api.dashboard.lowStock).toHaveBeenCalledTimes(2)
+    expect(window.api.dashboard.topProducts).toHaveBeenCalledTimes(1)
+    expect(result.current.topProducts.data).toEqual(topProducts)
+  })
+
+  it('a retry that fails again sets the new error and returns loading to false', async () => {
+    mockOf(window.api.dashboard.topProducts)
+      .mockRejectedValueOnce(
+        new Error("Error invoking remote method 'dashboard:topProducts': first broke")
+      )
+      .mockRejectedValueOnce(
+        new Error("Error invoking remote method 'dashboard:topProducts': second broke")
+      )
+    const { result } = renderHook(() => useDashboard())
+    await waitFor(() => expect(result.current.topProducts.error).toBe('first broke'))
+
+    act(() => {
+      result.current.topProducts.retry()
+    })
+
+    await waitFor(() => expect(result.current.topProducts.error).toBe('second broke'))
+    expect(window.api.dashboard.topProducts).toHaveBeenCalledTimes(2)
+    expect(result.current.topProducts.loading).toBe(false)
+    expect(result.current.topProducts.data).toEqual([])
+  })
+
+  it('topProducts.retry() sets its loading flag true for the duration of the retry', async () => {
+    const { result } = renderHook(() => useDashboard())
+    await waitFor(() => expect(result.current.topProducts.loading).toBe(false))
+
+    let resolveTopProducts!: (value: TopProduct[]) => void
+    mockOf(window.api.dashboard.topProducts).mockImplementation(
+      () =>
+        new Promise<TopProduct[]>((resolve) => {
+          resolveTopProducts = resolve
+        })
+    )
+
+    act(() => {
+      result.current.topProducts.retry()
+    })
+    expect(result.current.topProducts.loading).toBe(true)
+    expect(result.current.lowStock.loading).toBe(false)
 
     await act(async () => {
       resolveTopProducts(topProducts)
-      await retryPromise
     })
-    expect(result.current.staticLoading).toBe(false)
+    await waitFor(() => expect(result.current.topProducts.loading).toBe(false))
   })
 
-  it('keeps staticLoading true until the slower static effect also finishes, independently of periodLoading', async () => {
+  it('keeps topProducts.loading true until the slower top-products fetch finishes, independently of periodLoading and lowStock.loading', async () => {
     let resolveTopProducts!: (value: TopProduct[]) => void
-    ;(window.api.dashboard.topProducts as ReturnType<typeof vi.fn>).mockImplementation(
+    mockOf(window.api.dashboard.topProducts).mockImplementation(
       () =>
         new Promise<TopProduct[]>((resolve) => {
           resolveTopProducts = resolve
@@ -236,16 +315,122 @@ describe('useDashboard', () => {
 
     const { result } = renderHook(() => useDashboard())
 
-    // The period effect's data lands, but the static effect is still in flight.
+    // The period effect's data lands, but the top-products fetch is still in flight.
     await waitFor(() => expect(result.current.stats).toEqual(todayStats))
+    await waitFor(() => expect(result.current.lowStock.loading).toBe(false))
     expect(result.current.periodLoading).toBe(false)
-    expect(result.current.staticLoading).toBe(true)
+    expect(result.current.topProducts.loading).toBe(true)
 
     await act(async () => {
       resolveTopProducts(topProducts)
     })
 
-    await waitFor(() => expect(result.current.staticLoading).toBe(false))
-    expect(result.current.topProducts).toEqual(topProducts)
+    await waitFor(() => expect(result.current.topProducts.loading).toBe(false))
+    expect(result.current.topProducts.data).toEqual(topProducts)
+  })
+
+  it('ignores a static response from an effect run that was already cleaned up (StrictMode double mount)', async () => {
+    const resolvers: ((value: TopProduct[]) => void)[] = []
+    mockOf(window.api.dashboard.topProducts).mockImplementation(
+      () =>
+        new Promise<TopProduct[]>((resolve) => {
+          resolvers.push(resolve)
+        })
+    )
+    const fresh: TopProduct[] = [{ ...topProducts[0], productName: 'Fresh' }]
+    const stale: TopProduct[] = [{ ...topProducts[0], productName: 'Stale' }]
+
+    const { result } = renderHook(() => useDashboard(), { reactStrictMode: true })
+    // StrictMode mounts, cleans up and re-mounts: the first run is stale.
+    expect(resolvers).toHaveLength(2)
+
+    await act(async () => {
+      resolvers[1](fresh)
+    })
+    await act(async () => {
+      resolvers[0](stale)
+    })
+
+    expect(result.current.topProducts.data).toEqual(fresh)
+    expect(result.current.topProducts.loading).toBe(false)
+  })
+
+  it('retryPeriod() re-fetches the current period and clears periodError on success', async () => {
+    mockOf(window.api.dashboard.stats).mockRejectedValueOnce(
+      new Error("Error invoking remote method 'dashboard:stats': first broke")
+    )
+    const { result } = renderHook(() => useDashboard())
+    await waitFor(() => expect(result.current.periodError).toBe('first broke'))
+    await waitFor(() => expect(result.current.periodLoading).toBe(false))
+    expect(result.current.stats).toBeNull()
+
+    act(() => {
+      result.current.retryPeriod()
+    })
+    expect(result.current.periodLoading).toBe(true)
+
+    await waitFor(() => expect(result.current.stats).toEqual(todayStats))
+    expect(result.current.statsPeriod).toBe('today')
+    expect(result.current.periodError).toBeNull()
+    expect(result.current.periodLoading).toBe(false)
+    expect(window.api.dashboard.stats).toHaveBeenCalledTimes(2)
+    expect(window.api.dashboard.stats).toHaveBeenLastCalledWith('today', expect.any(String))
+    // The static sources aren't refetched by a period retry.
+    expect(window.api.dashboard.topProducts).toHaveBeenCalledTimes(1)
+    expect(window.api.dashboard.lowStock).toHaveBeenCalledTimes(1)
+  })
+
+  it('retryPeriod() that fails again sets the new periodError and returns periodLoading to false', async () => {
+    mockOf(window.api.dashboard.stats)
+      .mockRejectedValueOnce(
+        new Error("Error invoking remote method 'dashboard:stats': first broke")
+      )
+      .mockRejectedValueOnce(
+        new Error("Error invoking remote method 'dashboard:stats': second broke")
+      )
+    const { result } = renderHook(() => useDashboard())
+    await waitFor(() => expect(result.current.periodError).toBe('first broke'))
+    await waitFor(() => expect(result.current.periodLoading).toBe(false))
+
+    act(() => {
+      result.current.retryPeriod()
+    })
+
+    await waitFor(() => expect(result.current.periodError).toBe('second broke'))
+    expect(result.current.periodLoading).toBe(false)
+    expect(result.current.stats).toBeNull()
+    expect(window.api.dashboard.stats).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores a slow earlier period response that lands after a newer period has loaded', async () => {
+    const pendingStats: Record<string, (value: DashboardStats) => void> = {}
+    mockOf(window.api.dashboard.stats).mockImplementation(
+      (period: string) =>
+        new Promise<DashboardStats>((resolve) => {
+          pendingStats[period] = resolve
+        })
+    )
+    const { result } = renderHook(() => useDashboard())
+    expect(pendingStats.today).toBeDefined()
+
+    act(() => {
+      result.current.setPeriod('7days')
+    })
+    // 7 Days finishes first...
+    await act(async () => {
+      pendingStats['7days'](sevenDayStats)
+    })
+    await waitFor(() => expect(result.current.statsPeriod).toBe('7days'))
+
+    // ...then the superseded Today request lands late.
+    await act(async () => {
+      pendingStats.today(todayStats)
+    })
+
+    expect(result.current.period).toBe('7days')
+    expect(result.current.statsPeriod).toBe('7days')
+    expect(result.current.stats).toEqual(sevenDayStats)
+    expect(result.current.chartData).toEqual(sevenDayChart)
+    expect(result.current.periodLoading).toBe(false)
   })
 })

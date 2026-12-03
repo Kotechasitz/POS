@@ -9,6 +9,16 @@ import type {
 import type { ProductRecord } from '../../../../shared/product'
 import { toUserMessage } from '../../lib/ipcError'
 
+// One period-independent source (Top Products or Low Stock). Each has its
+// own data/loading/error, so one source failing never hides the other's
+// data, and `retry` refetches only that source.
+export interface StaticSourceState<T> {
+  data: T[]
+  loading: boolean
+  error: string | null
+  retry: () => void
+}
+
 export interface UseDashboardResult {
   period: DashboardPeriod
   setPeriod: (period: DashboardPeriod) => void
@@ -22,23 +32,71 @@ export interface UseDashboardResult {
   statsPeriod: DashboardPeriod | null
   chartData: ChartBucket[]
   paymentBreakdown: PaymentMethodBreakdown[]
-  topProducts: TopProduct[]
-  lowStockProducts: ProductRecord[]
-  // Loading and error state are tracked as two fully separate pairs, one
-  // per independent data source (period-scoped vs. static), and never
-  // combined into a single flag/message — combining them let one source's
-  // success/failure silently mask the other's (Phase 11 final-review
-  // findings). A consumer renders each source's own region from its own
-  // pair.
-  staticLoading: boolean
-  staticError: string | null
-  // The static effect ([] deps) only ever runs once on mount, so a failure
-  // has no automatic retry — reloadStatic() lets a consumer offer a Retry
-  // button that re-fetches topProducts/lowStock on demand, matching the
-  // reload()-callback convention used by useProducts/useSalesHistory.
-  reloadStatic: () => Promise<void>
+  // Loading and error state are tracked separately per data source
+  // (period-scoped, top products, low stock) and never combined — combining
+  // them let one source's success/failure silently mask another's. A
+  // consumer renders each region from its own source's state.
+  topProducts: StaticSourceState<TopProduct>
+  lowStock: StaticSourceState<ProductRecord>
   periodLoading: boolean
   periodError: string | null
+  // Re-runs the period fetch through the same ignore-guarded effect as a
+  // period switch, so a slow retry can't overwrite a newer period's data.
+  retryPeriod: () => void
+}
+
+// Module-level so their identity is stable — they're deps of the loader.
+const fetchTopProducts = (): Promise<TopProduct[]> => window.api.dashboard.topProducts()
+const fetchLowStock = (): Promise<ProductRecord[]> => window.api.dashboard.lowStock()
+
+function useStaticSource<T>(fetchData: () => Promise<T[]>): StaticSourceState<T> {
+  const [data, setData] = useState<T[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  // The single loader for this source: the mount effect passes its own
+  // ignore flag, Retry passes one that never flips.
+  const load = useCallback(
+    async (ignore: { current: boolean }): Promise<void> => {
+      setLoading(true)
+      try {
+        const result = await fetchData()
+        if (!ignore.current) {
+          setData(result)
+          setError(null)
+        }
+      } catch (err) {
+        if (!ignore.current) {
+          setError(toUserMessage(err))
+        }
+      } finally {
+        if (!ignore.current) {
+          setLoading(false)
+        }
+      }
+    },
+    [fetchData]
+  )
+
+  // Period-independent: loaded once on mount, not when `period` changes;
+  // `retry` is the only other way it reloads.
+  useEffect(() => {
+    const ignore = { current: false }
+    // load() sets `loading` synchronously before its first await — the
+    // same deliberate ignore-flag pattern as useProducts.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    load(ignore)
+    return () => {
+      ignore.current = true
+    }
+  }, [load])
+
+  // load() catches every failure into `error`, so nothing is left to await.
+  const retry = useCallback(() => {
+    void load({ current: false })
+  }, [load])
+
+  return { data, loading, error, retry }
 }
 
 export function useDashboard(): UseDashboardResult {
@@ -47,69 +105,14 @@ export function useDashboard(): UseDashboardResult {
   const [statsPeriod, setStatsPeriod] = useState<DashboardPeriod | null>(null)
   const [chartData, setChartData] = useState<ChartBucket[]>([])
   const [paymentBreakdown, setPaymentBreakdown] = useState<PaymentMethodBreakdown[]>([])
-  const [topProducts, setTopProducts] = useState<TopProduct[]>([])
-  const [lowStockProducts, setLowStockProducts] = useState<ProductRecord[]>([])
-  const [staticLoading, setStaticLoading] = useState(true)
   const [periodLoading, setPeriodLoading] = useState(true)
-  const [staticError, setStaticError] = useState<string | null>(null)
   const [periodError, setPeriodError] = useState<string | null>(null)
+  const [periodReloadKey, setPeriodReloadKey] = useState(0)
 
-  // Exposed so a consumer can offer a Retry button — the static effect
-  // below only ever runs once on mount ([] deps), so without this a
-  // one-off failure would leave staticError set for the rest of the
-  // session with no way to recover.
-  const reloadStatic = useCallback(async (): Promise<void> => {
-    setStaticLoading(true)
-    try {
-      const [topProductsResult, lowStockResult] = await Promise.all([
-        window.api.dashboard.topProducts(),
-        window.api.dashboard.lowStock()
-      ])
-      setTopProducts(topProductsResult)
-      setLowStockProducts(lowStockResult)
-      setStaticError(null)
-    } catch (err) {
-      setStaticError(toUserMessage(err))
-    } finally {
-      setStaticLoading(false)
-    }
-  }, [])
+  const topProducts = useStaticSource(fetchTopProducts)
+  const lowStock = useStaticSource(fetchLowStock)
 
-  // Top products and low stock are period-independent (unchanged from
-  // Phase 5) — loaded once, not re-fetched when `period` changes (a
-  // consumer-triggered retry via reloadStatic() above is the only other
-  // way this data ever reloads).
-  useEffect(() => {
-    let ignore = false
-
-    async function loadStatic(): Promise<void> {
-      setStaticLoading(true)
-      try {
-        const [topProductsResult, lowStockResult] = await Promise.all([
-          window.api.dashboard.topProducts(),
-          window.api.dashboard.lowStock()
-        ])
-        if (!ignore) {
-          setTopProducts(topProductsResult)
-          setLowStockProducts(lowStockResult)
-          setStaticError(null)
-        }
-      } catch (err) {
-        if (!ignore) {
-          setStaticError(toUserMessage(err))
-        }
-      } finally {
-        if (!ignore) {
-          setStaticLoading(false)
-        }
-      }
-    }
-
-    loadStatic()
-    return () => {
-      ignore = true
-    }
-  }, [])
+  const retryPeriod = useCallback(() => setPeriodReloadKey((key) => key + 1), [])
 
   useEffect(() => {
     let ignore = false
@@ -153,7 +156,9 @@ export function useDashboard(): UseDashboardResult {
     return () => {
       ignore = true
     }
-  }, [period])
+    // periodReloadKey isn't read in the body: bumping it is how retryPeriod
+    // re-runs this effect.
+  }, [period, periodReloadKey])
 
   return {
     period,
@@ -163,11 +168,9 @@ export function useDashboard(): UseDashboardResult {
     chartData,
     paymentBreakdown,
     topProducts,
-    lowStockProducts,
-    staticLoading,
-    staticError,
-    reloadStatic,
+    lowStock,
     periodLoading,
-    periodError
+    periodError,
+    retryPeriod
   }
 }

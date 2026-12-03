@@ -41,6 +41,10 @@ const lowStock: ProductRecord[] = [
   }
 ]
 
+function panel(heading: string): HTMLElement {
+  return screen.getByRole('heading', { name: heading }).closest('.dashboard-panel') as HTMLElement
+}
+
 describe('DashboardPage', () => {
   beforeEach(() => {
     window.api = {
@@ -202,11 +206,13 @@ describe('DashboardPage', () => {
 
     await userEvent.selectOptions(screen.getByLabelText('Period'), '7days')
 
-    // Every period-gated region (stat cards, chart, donut) independently
-    // shows the error rather than any of them silently falling back to
-    // stale numbers.
+    // Every period-gated region (stat cards, chart, donut) shows the error
+    // rather than any of them silently falling back to stale numbers, but
+    // only one of them is a live alert, so a screen reader hears it once.
     await waitFor(() => expect(screen.getAllByRole('alert').length).toBeGreaterThan(0))
-    expect(screen.getAllByRole('alert')[0]).toHaveTextContent('switch failed')
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(screen.getByRole('alert')).toHaveTextContent('switch failed')
+    expect(screen.getAllByText('switch failed')).toHaveLength(3)
     // The old "Today" numbers must NOT still be on screen under the new
     // "Last 7 Days" heading/select value — this is the core bug: stale
     // data rendered as if it were the newly-selected period's data.
@@ -217,6 +223,129 @@ describe('DashboardPage', () => {
     // must still be showing their data.
     expect(screen.getByText('1. Coke')).toBeInTheDocument()
     expect(screen.getByText('Water')).toBeInTheDocument()
+  })
+
+  it('after a failed switch to 7 Days, switching back to Today and failing again shows the error in all three period regions, not the earlier Today numbers', async () => {
+    render(<DashboardPage />)
+    await waitFor(() => expect(screen.getByText('฿40.00')).toBeInTheDocument())
+
+    ;(window.api.dashboard.stats as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new Error("Error invoking remote method 'dashboard:stats': stats down")
+    )
+    await userEvent.selectOptions(screen.getByLabelText('Period'), '7days')
+    await waitFor(() => expect(screen.getAllByRole('alert')[0]).toHaveTextContent('stats down'))
+
+    // A different message, so the Today refetch's own failure can't be
+    // confused with the leftover 7 Days error.
+    ;(window.api.dashboard.stats as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new Error("Error invoking remote method 'dashboard:stats': today down")
+    )
+    await userEvent.selectOptions(screen.getByLabelText('Period'), 'today')
+    await waitFor(() => expect(window.api.dashboard.stats).toHaveBeenCalledTimes(3))
+
+    await waitFor(() => expect(screen.getAllByText('today down')).toHaveLength(3))
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(screen.getByRole('alert')).toHaveTextContent('today down')
+    expect(screen.queryByText(/stats down/)).not.toBeInTheDocument()
+    expect(screen.queryByText('฿40.00')).not.toBeInTheDocument()
+    expect(screen.queryByText('Total Sales')).not.toBeInTheDocument()
+    expect(screen.queryByText('฿40.00 (100%)')).not.toBeInTheDocument()
+  })
+
+  it('after a failed switch to 7 Days, switching back to Today shows a loading row while it refetches, not the earlier Today numbers', async () => {
+    render(<DashboardPage />)
+    await waitFor(() => expect(screen.getByText('฿40.00')).toBeInTheDocument())
+
+    ;(window.api.dashboard.stats as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new Error("Error invoking remote method 'dashboard:stats': stats down")
+    )
+    await userEvent.selectOptions(screen.getByLabelText('Period'), '7days')
+    await waitFor(() => expect(screen.getAllByRole('alert')[0]).toHaveTextContent('stats down'))
+
+    let resolveToday!: (value: DashboardStats) => void
+    ;(window.api.dashboard.stats as ReturnType<typeof vi.fn>).mockImplementation(
+      () =>
+        new Promise<DashboardStats>((resolve) => {
+          resolveToday = resolve
+        })
+    )
+    await userEvent.selectOptions(screen.getByLabelText('Period'), 'today')
+
+    expect(screen.getByText('Loading stats…')).toBeInTheDocument()
+    expect(screen.queryByText('฿40.00')).not.toBeInTheDocument()
+
+    await act(async () => {
+      resolveToday(todayStats)
+    })
+    await waitFor(() => expect(screen.getByText('฿40.00')).toBeInTheDocument())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('clicking Retry on a period error re-fetches the period and, on success, shows the data', async () => {
+    ;(window.api.dashboard.stats as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error("Error invoking remote method 'dashboard:stats': stats down")
+    )
+    render(<DashboardPage />)
+    await waitFor(() => expect(screen.getAllByRole('alert')[0]).toHaveTextContent('stats down'))
+    await waitFor(() => expect(screen.getByText('1. Coke')).toBeInTheDocument())
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry sales data for this period' }))
+
+    await waitFor(() => expect(screen.getByText('฿40.00')).toBeInTheDocument())
+    expect(screen.getByText('฿40.00 (100%)')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(window.api.dashboard.stats).toHaveBeenCalledTimes(2)
+    expect(window.api.dashboard.topProducts).toHaveBeenCalledTimes(1)
+  })
+
+  it('when a period Retry fails again, the new error stays on screen with Retry offered again', async () => {
+    ;(window.api.dashboard.stats as ReturnType<typeof vi.fn>)
+      .mockRejectedValueOnce(
+        new Error("Error invoking remote method 'dashboard:stats': first broke")
+      )
+      .mockRejectedValueOnce(
+        new Error("Error invoking remote method 'dashboard:stats': second broke")
+      )
+    render(<DashboardPage />)
+    await waitFor(() => expect(screen.getAllByRole('alert')[0]).toHaveTextContent('first broke'))
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry sales data for this period' }))
+
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('second broke'))
+    expect(screen.queryByText(/first broke/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Total Sales')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Retry sales data for this period' })
+    ).toBeInTheDocument()
+    expect(window.api.dashboard.stats).toHaveBeenCalledTimes(2)
+  })
+
+  it('when every source fails, the period error is announced once and each Retry button has its own accessible name', async () => {
+    ;(window.api.dashboard.stats as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new Error("Error invoking remote method 'dashboard:stats': stats down")
+    )
+    ;(window.api.dashboard.topProducts as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new Error("Error invoking remote method 'dashboard:topProducts': top down")
+    )
+    ;(window.api.dashboard.lowStock as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new Error("Error invoking remote method 'dashboard:lowStock': low down")
+    )
+    render(<DashboardPage />)
+
+    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(3))
+    const alerts = screen.getAllByRole('alert')
+    expect(alerts.filter((el) => el.textContent?.includes('stats down'))).toHaveLength(1)
+    expect(alerts.filter((el) => el.textContent?.includes('top down'))).toHaveLength(1)
+    expect(alerts.filter((el) => el.textContent?.includes('low down'))).toHaveLength(1)
+
+    const retryNames = screen
+      .getAllByRole('button', { name: /^Retry/ })
+      .map((button) => button.getAttribute('aria-label'))
+    expect(retryNames).toEqual([
+      'Retry sales data for this period',
+      'Retry Top Products',
+      'Retry Low Stock'
+    ])
   })
 
   it('a static-effect failure on first load does not hide already-loaded period stats, and vice versa', async () => {
@@ -237,23 +366,70 @@ describe('DashboardPage', () => {
     expect(staticAlert).toBeTruthy()
   })
 
-  it('clicking Retry on a static-effect error re-fetches Top Products/Low Stock and, on success, replaces the error with the real data', async () => {
+  it('when only Top Products fails, Low Stock still shows its data with no error or Retry', async () => {
+    ;(window.api.dashboard.topProducts as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new Error("Error invoking remote method 'dashboard:topProducts': static broke")
+    )
+    render(<DashboardPage />)
+
+    await waitFor(() =>
+      expect(within(panel('Top Products')).getByRole('alert')).toHaveTextContent('static broke')
+    )
+    await waitFor(() => expect(within(panel('Low Stock')).getByText('Water')).toBeInTheDocument())
+    expect(within(panel('Low Stock')).queryByRole('alert')).not.toBeInTheDocument()
+    expect(within(panel('Low Stock')).queryByRole('button')).toBeNull()
+  })
+
+  it('clicking Retry on the Top Products error re-fetches only Top Products and, on success, replaces the error with the real data', async () => {
     ;(window.api.dashboard.topProducts as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
       new Error("Error invoking remote method 'dashboard:topProducts': static broke")
     )
     render(<DashboardPage />)
 
     await waitFor(() => expect(screen.getAllByText(/static broke/).length).toBeGreaterThan(0))
+    await waitFor(() => expect(screen.getByText('Total Sales')).toBeInTheDocument())
     expect(screen.queryByText('1. Coke')).not.toBeInTheDocument()
 
-    const retryButtons = screen.getAllByRole('button', { name: 'Retry' })
-    expect(retryButtons).toHaveLength(2) // Top Products panel + Low Stock panel
-    await userEvent.click(retryButtons[0])
+    // Only the failed panel offers a Retry.
+    expect(screen.getAllByRole('button', { name: /^Retry/ })).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Retry Top Products' }))
 
     await waitFor(() => expect(screen.getByText('1. Coke')).toBeInTheDocument())
     expect(screen.queryAllByText(/static broke/)).toHaveLength(0)
     expect(screen.getByText('Water')).toBeInTheDocument()
     expect(window.api.dashboard.topProducts).toHaveBeenCalledTimes(2)
+    // The other static source and the period sources aren't refetched.
+    expect(window.api.dashboard.lowStock).toHaveBeenCalledTimes(1)
+    expect(window.api.dashboard.stats).toHaveBeenCalledTimes(1)
+    expect(window.api.dashboard.chartData).toHaveBeenCalledTimes(1)
+    expect(window.api.dashboard.paymentBreakdown).toHaveBeenCalledTimes(1)
+  })
+
+  it('when a static Retry fails again, the panel shows the new error and offers Retry again', async () => {
+    ;(window.api.dashboard.lowStock as ReturnType<typeof vi.fn>)
+      .mockRejectedValueOnce(
+        new Error("Error invoking remote method 'dashboard:lowStock': first broke")
+      )
+      .mockRejectedValueOnce(
+        new Error("Error invoking remote method 'dashboard:lowStock': second broke")
+      )
+    render(<DashboardPage />)
+
+    await waitFor(() =>
+      expect(within(panel('Low Stock')).getByRole('alert')).toHaveTextContent('first broke')
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Retry Low Stock' }))
+
+    await waitFor(() =>
+      expect(within(panel('Low Stock')).getByRole('alert')).toHaveTextContent('second broke')
+    )
+    expect(
+      within(panel('Low Stock')).getByRole('button', { name: 'Retry Low Stock' })
+    ).toBeInTheDocument()
+    expect(within(panel('Low Stock')).queryByText(/Loading/)).not.toBeInTheDocument()
+    expect(window.api.dashboard.lowStock).toHaveBeenCalledTimes(2)
+    // Top Products was never affected.
+    expect(within(panel('Top Products')).getByText('1. Coke')).toBeInTheDocument()
   })
 
   it('renders the payment method donut chart', async () => {

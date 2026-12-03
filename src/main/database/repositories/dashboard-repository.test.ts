@@ -224,6 +224,69 @@ describe('getSalesChartData', () => {
     const chartTotal = chart.reduce((sum, bucket) => sum + bucket.totalCents, 0)
     expect(chartTotal).toBe(stats.current.salesCents)
   })
+
+  it("'today': a sale exactly at HH:00:00.000 lands in bucket HH, not HH-1", () => {
+    const referenceDate = new Date(2026, 8, 5, 12)
+    insertRawSale(client, 'ten-sharp', 1500, new Date(2026, 8, 5, 10, 0, 0, 0).toISOString())
+
+    const result = getSalesChartData(client.db, 'today', referenceDate)
+    expect(result[10].totalCents).toBe(1500)
+    expect(result[9].totalCents).toBe(0)
+  })
+
+  it("'7days': a sale exactly at the window start (00:00 six days ago) is in the current period", () => {
+    const referenceDate = new Date(2026, 8, 5, 12)
+    insertRawSale(client, 'window-start', 2500, new Date(2026, 7, 30, 0, 0, 0, 0).toISOString())
+
+    const stats = getDashboardStats(client.db, '7days', referenceDate)
+    expect(stats.current.salesCents).toBe(2500)
+    expect(stats.previous.salesCents).toBe(0)
+    const chart = getSalesChartData(client.db, '7days', referenceDate)
+    expect(chart[0].totalCents).toBe(2500)
+  })
+
+  it("'7days': a sale exactly at the window end (tomorrow 00:00) is excluded", () => {
+    const referenceDate = new Date(2026, 8, 5, 12)
+    insertRawSale(client, 'window-end', 9999, new Date(2026, 8, 6, 0, 0, 0, 0).toISOString())
+
+    expect(getDashboardStats(client.db, '7days', referenceDate).current.salesCents).toBe(0)
+    const chart = getSalesChartData(client.db, '7days', referenceDate)
+    expect(chart.reduce((sum, bucket) => sum + bucket.totalCents, 0)).toBe(0)
+  })
+
+  it("'7days': returns 7 buckets, all zero, when there are no sales", () => {
+    const result = getSalesChartData(client.db, '7days', new Date(2026, 8, 5, 12))
+    expect(result).toHaveLength(7)
+    expect(result.every((bucket) => bucket.totalCents === 0)).toBe(true)
+  })
+
+  it("'today': bucket totals sum to exactly getDashboardStats' current-period total", () => {
+    const referenceDate = new Date(2026, 8, 5, 12)
+    insertRawSale(client, 'morning', 1500, new Date(2026, 8, 5, 9, 30).toISOString())
+    insertRawSale(client, 'evening', 2500, new Date(2026, 8, 5, 18, 15).toISOString())
+    insertRawSale(client, 'yesterday', 9999, new Date(2026, 8, 4, 23, 59).toISOString())
+    insertRawSale(client, 'tomorrow', 9999, new Date(2026, 8, 6, 0, 30).toISOString())
+
+    const chart = getSalesChartData(client.db, 'today', referenceDate)
+    const stats = getDashboardStats(client.db, 'today', referenceDate)
+
+    const chartTotal = chart.reduce((sum, bucket) => sum + bucket.totalCents, 0)
+    expect(chartTotal).toBe(4000)
+    expect(chartTotal).toBe(stats.current.salesCents)
+  })
+
+  it('excludes VOID sales from chart buckets', () => {
+    const referenceDate = new Date(2026, 8, 5, 12)
+    insertRawSale(client, 'void-sale', 5000, new Date(2026, 8, 5, 9, 30).toISOString(), 'VOID')
+    insertRawSale(client, 'completed-sale', 1500, new Date(2026, 8, 5, 14, 30).toISOString())
+
+    const today = getSalesChartData(client.db, 'today', referenceDate)
+    expect(today[9].totalCents).toBe(0)
+    expect(today[14].totalCents).toBe(1500)
+
+    const sevenDays = getSalesChartData(client.db, '7days', referenceDate)
+    expect(sevenDays[6].totalCents).toBe(1500)
+  })
 })
 
 describe('getPaymentMethodBreakdown', () => {
@@ -275,6 +338,24 @@ describe('getPaymentMethodBreakdown', () => {
     expect(getPaymentMethodBreakdown(client.db, 'today')).toEqual([])
     const sevenDayResult = getPaymentMethodBreakdown(client.db, '7days')
     expect(sevenDayResult).toEqual([{ paymentMethod: 'QR', totalCents: 5000, count: 1 }])
+  })
+
+  it("'7days': includes a sale exactly at the window start (00:00 six days ago)", () => {
+    const referenceDate = new Date(2026, 8, 5, 12)
+    const windowStart = new Date(2026, 7, 30, 0, 0, 0, 0).toISOString()
+    insertRawSale(client, 'window-start', 2500, windowStart, 'COMPLETED', 'QR')
+
+    expect(getPaymentMethodBreakdown(client.db, '7days', referenceDate)).toEqual([
+      { paymentMethod: 'QR', totalCents: 2500, count: 1 }
+    ])
+  })
+
+  it("'7days': excludes a sale exactly at the window end (tomorrow 00:00)", () => {
+    const referenceDate = new Date(2026, 8, 5, 12)
+    const windowEnd = new Date(2026, 8, 6, 0, 0, 0, 0).toISOString()
+    insertRawSale(client, 'window-end', 9999, windowEnd, 'COMPLETED', 'QR')
+
+    expect(getPaymentMethodBreakdown(client.db, '7days', referenceDate)).toEqual([])
   })
 })
 

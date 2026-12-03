@@ -1,6 +1,8 @@
 import type { PaymentMethod } from './sale'
 
-export type DashboardPeriod = 'today' | '7days'
+export const DASHBOARD_PERIODS = ['today', '7days'] as const
+
+export type DashboardPeriod = (typeof DASHBOARD_PERIODS)[number]
 
 export interface PeriodStats {
   salesCents: number
