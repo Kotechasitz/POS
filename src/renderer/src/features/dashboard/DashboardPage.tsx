@@ -71,23 +71,23 @@ function LoadingRow({ label }: { label: string }): React.JSX.Element {
   )
 }
 
-interface StaticErrorNoticeProps {
+interface ErrorNoticeProps {
   message: string
+  // Accessible name for the button; must start with "Retry" (the visible
+  // text) and say what it reloads, so several Retry buttons are distinct.
+  retryLabel: string
   onRetry: () => void
 }
 
-// The static effect (Top Products/Low Stock) only ever runs once on mount
-// — unlike the period effect, nothing else naturally re-triggers it — so
-// its error needs an explicit way to recover. Only ever rendered while
-// staticLoading is false (see the two call sites below), so there's no
-// separate "retrying" state to show here — once Retry is clicked,
-// staticLoading flips true and this notice is replaced by the LoadingRow
+// Only ever rendered while its source isn't loading, so there's no separate
+// "retrying" state to show here — once Retry is clicked, the source's
+// loading flag flips true and this notice is replaced by the LoadingRow
 // branch until the retry settles.
-function StaticErrorNotice({ message, onRetry }: StaticErrorNoticeProps): React.JSX.Element {
+function ErrorNotice({ message, retryLabel, onRetry }: ErrorNoticeProps): React.JSX.Element {
   return (
     <div className="alert alert-danger alert-inline alert-with-action" role="alert">
       <span>{message}</span>
-      <button type="button" className="btn btn-secondary" onClick={onRetry}>
+      <button type="button" className="btn btn-secondary" aria-label={retryLabel} onClick={onRetry}>
         Retry
       </button>
     </div>
@@ -103,18 +103,44 @@ function DashboardPage(): React.JSX.Element {
     chartData,
     paymentBreakdown,
     topProducts,
-    lowStockProducts,
-    staticLoading,
-    staticError,
-    reloadStatic,
+    lowStock,
     periodLoading,
-    periodError
+    periodError,
+    retryPeriod
   } = useDashboard()
 
   // `stats` may still hold a PREVIOUS period's data if the fetch for the
   // currently-selected `period` hasn't landed yet or just failed — only
   // trust it once `statsPeriod` actually matches `period`.
   const periodContentReady = stats !== null && statsPeriod === period
+
+  // One rule for the stats, chart and payment regions. Loading and error
+  // come first because `periodContentReady` can still be true for an
+  // earlier snapshot of the same period (e.g. switching back after a failed
+  // switch), and those numbers must not look current. Only the first region
+  // announces the error (role="alert") and offers Retry, so a screen reader
+  // hears it once; the others repeat it as plain text.
+  function renderPeriodRegion(
+    loadingLabel: string,
+    renderContent: () => React.ReactNode,
+    announceError = false
+  ): React.ReactNode {
+    if (periodLoading) {
+      return <LoadingRow label={loadingLabel} />
+    }
+    if (periodError) {
+      return announceError ? (
+        <ErrorNotice
+          message={periodError}
+          retryLabel="Retry sales data for this period"
+          onRetry={retryPeriod}
+        />
+      ) : (
+        <p className="alert alert-danger alert-inline">{periodError}</p>
+      )
+    }
+    return periodContentReady ? renderContent() : null
+  }
 
   return (
     <div className="products-page">
@@ -134,72 +160,56 @@ function DashboardPage(): React.JSX.Element {
       </div>
 
       <div className="dashboard-stats">
-        {periodLoading && !periodContentReady ? (
-          <LoadingRow label="Loading stats…" />
-        ) : periodContentReady && stats ? (
-          STAT_CARD_CONFIG.map((card) => (
-            <StatCard
-              key={card.key}
-              label={card.label}
-              value={card.format(stats.current[card.field])}
-              current={stats.current[card.field]}
-              previous={stats.previous[card.field]}
-            />
-          ))
-        ) : (
-          periodError && (
-            <p role="alert" className="alert alert-danger alert-inline">
-              {periodError}
-            </p>
-          )
+        {renderPeriodRegion(
+          'Loading stats…',
+          () =>
+            stats &&
+            STAT_CARD_CONFIG.map((card) => (
+              <StatCard
+                key={card.key}
+                label={card.label}
+                value={card.format(stats.current[card.field])}
+                current={stats.current[card.field]}
+                previous={stats.previous[card.field]}
+              />
+            )),
+          true
         )}
       </div>
 
       <div className="dashboard-panels">
         <div className="dashboard-panel dashboard-panel-chart">
           <h2>{period === 'today' ? 'Today by Hour' : 'Last 7 Days'}</h2>
-          {periodLoading && !periodContentReady ? (
-            <LoadingRow label="Loading chart…" />
-          ) : periodContentReady ? (
+          {renderPeriodRegion('Loading chart…', () => (
             <BarChart
               data={chartData}
               ariaLabel={period === 'today' ? 'Sales by hour, today' : 'Sales for the last 7 days'}
             />
-          ) : (
-            periodError && (
-              <p role="alert" className="alert alert-danger alert-inline">
-                {periodError}
-              </p>
-            )
-          )}
+          ))}
         </div>
 
         <div className="dashboard-panel dashboard-panel-donut">
           <h2>Sales by Payment Method</h2>
-          {periodLoading && !periodContentReady ? (
-            <LoadingRow label="Loading…" />
-          ) : periodContentReady ? (
+          {renderPeriodRegion('Loading…', () => (
             <DonutChart data={paymentBreakdown} />
-          ) : (
-            periodError && (
-              <p role="alert" className="alert alert-danger alert-inline">
-                {periodError}
-              </p>
-            )
-          )}
+          ))}
         </div>
 
         <div className="dashboard-panel dashboard-panel-top">
           <h2>Top Products</h2>
-          {staticLoading ? (
+          {topProducts.loading ? (
             <LoadingRow label="Loading…" />
-          ) : staticError ? (
-            <StaticErrorNotice message={staticError} onRetry={reloadStatic} />
-          ) : topProducts.length === 0 ? (
+          ) : topProducts.error ? (
+            <ErrorNotice
+              message={topProducts.error}
+              retryLabel="Retry Top Products"
+              onRetry={topProducts.retry}
+            />
+          ) : topProducts.data.length === 0 ? (
             <p className="empty-hint">No sales yet</p>
           ) : (
             <ol className="top-products-list">
-              {topProducts.map((product, index) => (
+              {topProducts.data.map((product, index) => (
                 <li key={product.productId}>
                   <span>
                     {index + 1}. {product.productName}
@@ -216,15 +226,19 @@ function DashboardPage(): React.JSX.Element {
 
         <div className="dashboard-panel dashboard-panel-low">
           <h2>Low Stock</h2>
-          {staticLoading ? (
+          {lowStock.loading ? (
             <LoadingRow label="Loading…" />
-          ) : staticError ? (
-            <StaticErrorNotice message={staticError} onRetry={reloadStatic} />
-          ) : lowStockProducts.length === 0 ? (
+          ) : lowStock.error ? (
+            <ErrorNotice
+              message={lowStock.error}
+              retryLabel="Retry Low Stock"
+              onRetry={lowStock.retry}
+            />
+          ) : lowStock.data.length === 0 ? (
             <p className="empty-hint">Nothing low on stock</p>
           ) : (
             <ul className="low-stock-list">
-              {lowStockProducts.map((product) => (
+              {lowStock.data.map((product) => (
                 <li key={product.id}>
                   <span>{product.name}</span>
                   <span className="badge badge-inactive">{product.stock} left</span>

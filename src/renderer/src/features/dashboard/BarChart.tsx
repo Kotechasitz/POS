@@ -27,15 +27,18 @@ function BarChart({ data, ariaLabel }: BarChartProps): React.JSX.Element {
         const x = index * (barWidth + barGap)
         const y = HEIGHT - barHeight
         const showLabel = !isDense || index % LABEL_EVERY_NTH === 0
+        // Dense labels are wider than their bar, so the first one, centred,
+        // would start left of the viewBox and be clipped ("12 AM" showed as "2 AM").
+        const anchorAtBarStart = isDense && index === 0
         return (
           <g key={`${bucket.label}-${index}`}>
             <title>{`${bucket.label}: ${Money.fromCents(bucket.totalCents).format()}`}</title>
             <rect x={x} y={y} width={barWidth} height={barHeight} className="bar-chart-bar" />
             {showLabel && (
               <text
-                x={x + barWidth / 2}
+                x={anchorAtBarStart ? x : x + barWidth / 2}
                 y={HEIGHT + 16}
-                textAnchor="middle"
+                textAnchor={anchorAtBarStart ? 'start' : 'middle'}
                 className="bar-chart-label"
               >
                 {bucket.label}

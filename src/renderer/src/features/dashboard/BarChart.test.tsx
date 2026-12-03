@@ -93,4 +93,41 @@ describe('BarChart', () => {
     expect(container.querySelectorAll('.bar-chart-bar')).toHaveLength(24)
     expect(container.querySelectorAll('.bar-chart-label').length).toBeLessThan(24)
   })
+
+  // jsdom can't measure text, so these check the geometry rule, not pixels:
+  // a label anchored "start" at x >= the viewBox's min-x can't extend left of it.
+  it('anchors the first hourly label at its bar\'s left edge so "12 AM" is not clipped at the chart\'s left edge', () => {
+    const hourly: ChartBucket[] = Array.from({ length: 24 }, (_, hour) => ({
+      label: `${hour % 12 || 12} ${hour < 12 ? 'AM' : 'PM'}`,
+      totalCents: 100
+    }))
+    const { container } = render(<BarChart data={hourly} ariaLabel="Sales by hour, today" />)
+    const viewBoxMinX = Number(
+      container.querySelector('svg')?.getAttribute('viewBox')?.split(' ')[0]
+    )
+    const labels = Array.from(container.querySelectorAll('.bar-chart-label'))
+
+    expect(labels.map((el) => el.textContent)).toEqual([
+      '12 AM',
+      '3 AM',
+      '6 AM',
+      '9 AM',
+      '12 PM',
+      '3 PM',
+      '6 PM',
+      '9 PM'
+    ])
+    expect(labels[0].getAttribute('text-anchor')).toBe('start')
+    expect(Number(labels[0].getAttribute('x'))).toBeGreaterThanOrEqual(viewBoxMinX)
+    // The other labels stay centred under their bars.
+    expect(labels.slice(1).every((el) => el.getAttribute('text-anchor') === 'middle')).toBe(true)
+  })
+
+  it('keeps every 7-day label centred under its bar', () => {
+    const { container } = render(
+      <BarChart data={sevenDays} ariaLabel="Sales for the last 7 days" />
+    )
+    const labels = Array.from(container.querySelectorAll('.bar-chart-label'))
+    expect(labels.every((el) => el.getAttribute('text-anchor') === 'middle')).toBe(true)
+  })
 })

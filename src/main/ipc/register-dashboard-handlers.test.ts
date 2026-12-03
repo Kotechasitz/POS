@@ -112,6 +112,64 @@ describe('registerDashboardHandlers', () => {
     expect(statsForNow.current.salesCents).toBe(0)
   })
 
+  it('dashboard:paymentBreakdown honors an explicit referenceDateIso', () => {
+    const pinnedDate = new Date(2020, 0, 15, 10, 0, 0)
+    client.db
+      .insert(sales)
+      .values({
+        id: 'pinned-sale',
+        totalCents: 4000,
+        status: 'COMPLETED',
+        paymentMethod: 'CARD',
+        createdAt: pinnedDate.toISOString()
+      })
+      .run()
+
+    const breakdownHandler = handlers.get('dashboard:paymentBreakdown')!
+    expect(breakdownHandler({}, 'today', pinnedDate.toISOString())).toEqual([
+      { paymentMethod: 'CARD', totalCents: 4000, count: 1 }
+    ])
+    expect(breakdownHandler({}, 'today')).toEqual([])
+  })
+
+  const periodScopedChannels = [
+    'dashboard:stats',
+    'dashboard:chartData',
+    'dashboard:paymentBreakdown'
+  ]
+
+  it.each(periodScopedChannels)('%s rejects a period other than today/7days', (channel) => {
+    const handler = handlers.get(channel)!
+    expect(() => handler({}, 'month')).toThrow(/Invalid dashboard period/)
+    expect(() => handler({}, undefined)).toThrow(/Invalid dashboard period/)
+  })
+
+  it.each(periodScopedChannels)(
+    '%s rejects a referenceDateIso that is not a valid date',
+    (channel) => {
+      const handler = handlers.get(channel)!
+      for (const period of ['today', '7days']) {
+        expect(() => handler({}, period, 'not-a-date')).toThrow(
+          /Invalid dashboard referenceDateIso/
+        )
+        expect(() => handler({}, period, '')).toThrow(/Invalid dashboard referenceDateIso/)
+        expect(() => handler({}, period, 1234)).toThrow(/Invalid dashboard referenceDateIso/)
+      }
+    }
+  )
+
+  it.each(periodScopedChannels)(
+    '%s accepts both valid periods with and without referenceDateIso',
+    (channel) => {
+      const handler = handlers.get(channel)!
+      const referenceDateIso = new Date(2020, 0, 15, 10).toISOString()
+      for (const period of ['today', '7days']) {
+        expect(() => handler({}, period, referenceDateIso)).not.toThrow()
+        expect(() => handler({}, period)).not.toThrow()
+      }
+    }
+  )
+
   it('dashboard:topProducts passes a given limit through', () => {
     const a = createProduct(client.db, { barcode: '1', name: 'A', priceCents: 100, stock: 50 })
     const b = createProduct(client.db, { barcode: '2', name: 'B', priceCents: 100, stock: 50 })
@@ -130,5 +188,48 @@ describe('registerDashboardHandlers', () => {
     const lowStockHandler = handlers.get('dashboard:lowStock')!
     const result = lowStockHandler({}, 3) as unknown[]
     expect(result).toHaveLength(1)
+  })
+
+  it('dashboard:topProducts rejects a limit that is not a positive integer', () => {
+    const topProductsHandler = handlers.get('dashboard:topProducts')!
+    for (const limit of [0, -1, 1.5, NaN, Infinity, '3', null]) {
+      expect(() => topProductsHandler({}, limit)).toThrow(/Invalid dashboard limit/)
+    }
+  })
+
+  it('dashboard:topProducts falls back to the default limit of 5 when none is given', () => {
+    for (let i = 1; i <= 6; i++) {
+      const product = createProduct(client.db, {
+        barcode: `${i}`,
+        name: `P${i}`,
+        priceCents: 100,
+        stock: 50
+      })
+      completeSale(
+        client.db,
+        [{ productId: product.id, productName: product.name, unitPriceCents: 100, quantity: i }],
+        'CASH'
+      )
+    }
+
+    const topProductsHandler = handlers.get('dashboard:topProducts')!
+    expect(topProductsHandler({}) as unknown[]).toHaveLength(5)
+  })
+
+  it('dashboard:lowStock rejects a threshold that is not a non-negative integer', () => {
+    const lowStockHandler = handlers.get('dashboard:lowStock')!
+    for (const threshold of [-1, 2.5, NaN, Infinity, '3', null]) {
+      expect(() => lowStockHandler({}, threshold)).toThrow(/Invalid dashboard threshold/)
+    }
+  })
+
+  it('dashboard:lowStock accepts a threshold of 0 and falls back to 5 when none is given', () => {
+    createProduct(client.db, { barcode: '1', name: 'Empty', priceCents: 100, stock: 0 })
+    createProduct(client.db, { barcode: '2', name: 'At default', priceCents: 100, stock: 5 })
+    createProduct(client.db, { barcode: '3', name: 'Above default', priceCents: 100, stock: 6 })
+
+    const lowStockHandler = handlers.get('dashboard:lowStock')!
+    expect(lowStockHandler({}, 0) as unknown[]).toHaveLength(1)
+    expect(lowStockHandler({}) as unknown[]).toHaveLength(2)
   })
 })
