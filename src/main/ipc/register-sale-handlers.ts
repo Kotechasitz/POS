@@ -10,9 +10,10 @@ export function registerSaleHandlers(db: BetterSQLite3Database): void {
       _event,
       items: SaleLineInput[],
       paymentMethod: PaymentMethod,
-      discountCents: number
+      discountCents: number,
+      memberId?: string | null
     ): SaleRecord => {
-      return completeSale(db, items, paymentMethod, discountCents)
+      return completeSale(db, items, paymentMethod, discountCents, memberId)
     }
   )
 }

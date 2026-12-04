@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 
 const isMock = vi.hoisted(() => ({ dev: true }))
 vi.mock('@electron-toolkit/utils', () => ({ is: isMock }))
@@ -19,6 +19,7 @@ import {
   SaleValidationError
 } from './sale-repository'
 import { ProductNotFoundError } from './product-repository'
+import { createMember, MemberNotFoundError } from './member-repository'
 import type { SaleLineInput, PaymentMethod } from '../../../shared/sale'
 
 describe('completeSale', () => {
@@ -34,6 +35,15 @@ describe('completeSale', () => {
     client.sqlite.close()
     if (fs.existsSync(dbFile)) fs.rmSync(dbFile)
   })
+
+  // Insertion order (rowid), so a snapshot taken before and after a failed sale compares exactly.
+  function ledgerSnapshot(): (typeof stockTransactions.$inferSelect)[] {
+    return client.db
+      .select()
+      .from(stockTransactions)
+      .orderBy(sql`rowid`)
+      .all()
+  }
 
   it('completes a single-line sale: decrements stock, records the sale, item, and stock transaction', () => {
     const coke = createProduct(client.db, {
@@ -70,13 +80,12 @@ describe('completeSale', () => {
       .select()
       .from(stockTransactions)
       .where(eq(stockTransactions.productId, coke.id))
+      .orderBy(sql`rowid`)
       .all()
-    expect(stockTxns).toHaveLength(1)
-    expect(stockTxns[0]).toMatchObject({
-      type: 'SALE',
-      quantity: -2,
-      referenceId: sale.id
-    })
+    expect(stockTxns.map((txn) => [txn.type, txn.quantity, txn.referenceId])).toEqual([
+      ['INITIAL', 5, null],
+      ['SALE', -2, sale.id]
+    ])
   })
 
   it('completes a multi-line sale and sums the total across lines', () => {
@@ -128,6 +137,7 @@ describe('completeSale', () => {
       priceCents: 1000,
       stock: 1
     })
+    const ledgerBefore = ledgerSnapshot()
 
     expect(() =>
       completeSale(client.db, [
@@ -149,7 +159,7 @@ describe('completeSale', () => {
     // Nothing committed at all — including the first, individually-valid line.
     expect(client.db.select().from(sales).all()).toHaveLength(0)
     expect(client.db.select().from(saleItems).all()).toHaveLength(0)
-    expect(client.db.select().from(stockTransactions).all()).toHaveLength(0)
+    expect(ledgerSnapshot()).toEqual(ledgerBefore)
 
     const cokeAfter = client.db.select().from(products).where(eq(products.id, coke.id)).get()
     expect(cokeAfter?.stock).toBe(5)
@@ -319,6 +329,7 @@ describe('completeSale', () => {
       stock: 5
     })
     updateProduct(client.db, water.id, { isActive: false })
+    const ledgerBefore = ledgerSnapshot()
 
     expect(() =>
       completeSale(client.db, [
@@ -333,7 +344,7 @@ describe('completeSale', () => {
 
     expect(client.db.select().from(sales).all()).toHaveLength(0)
     expect(client.db.select().from(saleItems).all()).toHaveLength(0)
-    expect(client.db.select().from(stockTransactions).all()).toHaveLength(0)
+    expect(ledgerSnapshot()).toEqual(ledgerBefore)
 
     const waterAfter = client.db.select().from(products).where(eq(products.id, water.id)).get()
     expect(waterAfter?.stock).toBe(5)
@@ -455,12 +466,13 @@ describe('completeSale', () => {
       unitPriceCents: water.priceCents,
       quantity: 1
     }
+    const ledgerBefore = ledgerSnapshot()
 
     expect(() => completeSale(client.db, [line], 'CASH', 1001)).toThrow(SaleValidationError)
 
     expect(client.db.select().from(sales).all()).toHaveLength(0)
     expect(client.db.select().from(saleItems).all()).toHaveLength(0)
-    expect(client.db.select().from(stockTransactions).all()).toHaveLength(0)
+    expect(ledgerSnapshot()).toEqual(ledgerBefore)
     const after = client.db.select().from(products).where(eq(products.id, water.id)).get()
     expect(after?.stock).toBe(1)
   })
@@ -497,5 +509,85 @@ describe('completeSale', () => {
     }
 
     expect(() => completeSale(client.db, [line], 'CASH', 10.5)).toThrow(SaleValidationError)
+  })
+
+  describe('with a member', () => {
+    function sodaLine(stock = 10): SaleLineInput {
+      const soda = createProduct(client.db, {
+        barcode: '333',
+        name: 'Soda',
+        priceCents: 3050,
+        stock
+      })
+      return {
+        productId: soda.id,
+        productName: soda.name,
+        unitPriceCents: soda.priceCents,
+        quantity: 1
+      }
+    }
+
+    it('takes 5% of the subtotal after the manual discount, and stores the member on the sale', () => {
+      const member = createMember(client.db, { phone: '0812345678', name: 'Somchai' })
+      const line = sodaLine()
+
+      // ฿30.50 with a 12.5% manual discount (381); 5% of 2669 = 133.45 -> 133; 2669 - 133 = 2536
+      const sale = completeSale(client.db, [line], 'CASH', 381, member.id)
+
+      expect(sale).toMatchObject({
+        memberId: member.id,
+        discountCents: 381,
+        memberDiscountCents: 133,
+        totalCents: 2536
+      })
+      const saved = client.db.select().from(sales).where(eq(sales.id, sale.id)).get()
+      expect(saved).toMatchObject({
+        memberId: member.id,
+        discountCents: 381,
+        memberDiscountCents: 133,
+        totalCents: 2536
+      })
+    })
+
+    it('records no member and a 0 member discount when no member is given', () => {
+      const sale = completeSale(client.db, [sodaLine()], 'CASH', 0)
+
+      expect(sale).toMatchObject({ memberId: null, memberDiscountCents: 0, totalCents: 3050 })
+      const saved = client.db.select().from(sales).where(eq(sales.id, sale.id)).get()
+      expect(saved).toMatchObject({ memberId: null, memberDiscountCents: 0, totalCents: 3050 })
+    })
+
+    it('gives a 0 member discount when the manual discount already takes the whole subtotal', () => {
+      const member = createMember(client.db, { phone: '0812345678', name: 'Somchai' })
+
+      const sale = completeSale(client.db, [sodaLine()], 'CASH', 3050, member.id)
+
+      expect(sale).toMatchObject({ memberDiscountCents: 0, totalCents: 0 })
+    })
+
+    it('rolls the whole sale back, stock and ledger included, for an unknown member', () => {
+      const line = sodaLine(4)
+      const ledgerBefore = ledgerSnapshot()
+
+      expect(() => completeSale(client.db, [line], 'CASH', 0, 'no-such-member')).toThrow(
+        MemberNotFoundError
+      )
+
+      expect(client.db.select().from(sales).all()).toHaveLength(0)
+      expect(client.db.select().from(saleItems).all()).toHaveLength(0)
+      expect(ledgerSnapshot()).toEqual(ledgerBefore)
+      const after = client.db.select().from(products).where(eq(products.id, line.productId)).get()
+      expect(after?.stock).toBe(4)
+    })
+
+    it('rejects a blank or non-string member id before writing anything', () => {
+      const line = sodaLine()
+
+      expect(() => completeSale(client.db, [line], 'CASH', 0, '  ')).toThrow(SaleValidationError)
+      expect(() => completeSale(client.db, [line], 'CASH', 0, 42 as unknown as string)).toThrow(
+        SaleValidationError
+      )
+      expect(client.db.select().from(sales).all()).toHaveLength(0)
+    })
   })
 })

@@ -22,8 +22,9 @@ import { registerSalesHistoryHandlers } from './register-sales-history-handlers'
 import { createDbClient, type DbClient } from '../database/client'
 import { createProduct, getProductById } from '../database/repositories/product-repository'
 import { completeSale } from '../database/repositories/sale-repository'
-import { SaleAlreadyVoidError } from '../database/repositories/sales-history-repository'
-import type { SaleRecord } from '../../shared/sale'
+import { createMember } from '../database/repositories/member-repository'
+import { SaleAlreadyVoidError, listSales } from '../database/repositories/sales-history-repository'
+import type { SaleLineInput, SaleRecord } from '../../shared/sale'
 
 describe('registerSalesHistoryHandlers', () => {
   let dbFile: string
@@ -117,12 +118,16 @@ describe('registerSalesHistoryHandlers', () => {
 
   it('salesHistory:exportCsv writes a CSV file to the path the save dialog returns', async () => {
     const water = createProduct(client.db, { barcode: '222', name: 'Water', priceCents: 1000, stock: 5 })
-    const sale = completeSale(
-      client.db,
-      [{ productId: water.id, productName: water.name, unitPriceCents: water.priceCents, quantity: 2 }],
-      'CASH'
-    )
-    const listItem = { ...sale, billNumber: 1, itemCount: 1 }
+    const line = {
+      productId: water.id,
+      productName: water.name,
+      unitPriceCents: water.priceCents,
+      quantity: 2
+    }
+    const member = createMember(client.db, { phone: '0812345678', name: 'Somchai' })
+    completeSale(client.db, [line], 'CASH', 250)
+    // 5% of (2000 - 250) = 87.5 -> 88; total 2000 - 250 - 88 = 1662
+    completeSale(client.db, [line], 'CASH', 250, member.id)
     const tmpPath = path.join(os.tmpdir(), `pos-export-${Date.now()}.csv`)
     ;(dialog.showSaveDialog as ReturnType<typeof vi.fn>).mockResolvedValue({
       canceled: false,
@@ -130,14 +135,125 @@ describe('registerSalesHistoryHandlers', () => {
     })
 
     const exportHandler = handlers.get('salesHistory:exportCsv')!
-    const result = await exportHandler({}, [listItem])
+    const result = await exportHandler({}, listSales(client.db))
 
     expect(result).toEqual({ canceled: false })
     const written = fs.readFileSync(tmpPath, 'utf-8')
     expect(written.startsWith('\uFEFF')).toBe(true)
-    expect(written).toContain('Bill #,Date,Time,Payment Method,Items,Total,Status')
-    expect(written).toContain('2x Water')
+    const [header, ...rows] = written.replace('\uFEFF', '').split(/\r?\n/)
+    expect(header).toBe(
+      'Bill #,Date,Time,Payment Method,Items,Subtotal,Discount,Member Discount,Member Phone,Total,Status'
+    )
+    // Both sales can share a createdAt millisecond, so their order in the file isn't fixed.
+    const cells = rows.filter((row) => row.length > 0).map((row) => row.split(',').slice(4))
+    expect(cells).toHaveLength(2)
+    expect(cells).toContainEqual([
+      '2x Water',
+      '฿20.00',
+      '฿2.50',
+      '฿0.88',
+      '0812345678',
+      '฿16.62',
+      'COMPLETED'
+    ])
+    expect(cells).toContainEqual([
+      '2x Water',
+      '฿20.00',
+      '฿2.50',
+      '฿0.00',
+      '',
+      '฿17.50',
+      'COMPLETED'
+    ])
+    expect(written).not.toContain('Somchai')
     fs.rmSync(tmpPath)
+  })
+
+  it('salesHistory:exportCsv exports database values for a tampered or incomplete list, and skips sales that no longer exist', async () => {
+    const water = createProduct(client.db, {
+      barcode: '222',
+      name: 'Water',
+      priceCents: 1000,
+      stock: 5
+    })
+    const waterLine = (quantity: number): SaleLineInput => ({
+      productId: water.id,
+      productName: water.name,
+      unitPriceCents: water.priceCents,
+      quantity
+    })
+    const member = createMember(client.db, { phone: '0812345678', name: 'Somchai' })
+    const first = completeSale(client.db, [waterLine(1)], 'QR')
+    const second = completeSale(client.db, [waterLine(2)], 'CASH', 250, member.id)
+    const listed = listSales(client.db)
+    const billOf = (id: string): string => `#${listed.find((item) => item.id === id)!.billNumber}`
+    const secondListed = listed.find((item) => item.id === second.id)!
+    const tampered = {
+      ...secondListed,
+      billNumber: 999,
+      totalCents: 1,
+      discountCents: 0,
+      memberDiscountCents: 0,
+      memberPhone: '0999999999',
+      paymentMethod: 'CARD',
+      status: 'VOID',
+      createdAt: '2000-01-01T00:00:00.000Z'
+    }
+    const tmpPath = path.join(os.tmpdir(), `pos-export-${Date.now()}-tampered.csv`)
+    ;(dialog.showSaveDialog as ReturnType<typeof vi.fn>).mockResolvedValue({
+      canceled: false,
+      filePath: tmpPath
+    })
+
+    const exportHandler = handlers.get('salesHistory:exportCsv')!
+    const result = await exportHandler({}, [tampered, { id: first.id }, { id: 'vanished-sale' }])
+
+    expect(result).toEqual({ canceled: false })
+    const rows = fs
+      .readFileSync(tmpPath, 'utf-8')
+      .replace('﻿', '')
+      .split(/\r?\n/)
+      .slice(1)
+      .filter((row) => row.length > 0)
+      .map((row) => row.split(','))
+    expect(rows).toHaveLength(2)
+    const [secondRow, firstRow] = rows
+    const secondDate = new Date(second.createdAt)
+    expect(secondRow).toEqual([
+      billOf(second.id),
+      secondDate.toLocaleDateString(),
+      secondDate.toLocaleTimeString(),
+      'CASH',
+      '2x Water',
+      '฿20.00',
+      '฿2.50',
+      '฿0.88',
+      '0812345678',
+      '฿16.62',
+      'COMPLETED'
+    ])
+    expect(firstRow[0]).toBe(billOf(first.id))
+    expect(firstRow.slice(3)).toEqual([
+      'QR',
+      '1x Water',
+      '฿10.00',
+      '฿0.00',
+      '฿0.00',
+      '',
+      '฿10.00',
+      'COMPLETED'
+    ])
+    fs.rmSync(tmpPath)
+  })
+
+  it('salesHistory:exportCsv rejects a payload that is not a list, without opening the save dialog', async () => {
+    const showSaveDialog = dialog.showSaveDialog as ReturnType<typeof vi.fn>
+    showSaveDialog.mockClear()
+
+    const exportHandler = handlers.get('salesHistory:exportCsv')!
+
+    await expect(exportHandler({}, { id: 'x' })).rejects.toThrow('expects a list of sales')
+    expect(showSaveDialog).not.toHaveBeenCalled()
   })
 
   it('salesHistory:exportCsv returns canceled: true and writes nothing when the save dialog is dismissed', async () => {

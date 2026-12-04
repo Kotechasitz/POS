@@ -6,7 +6,11 @@ import { toUserMessage } from '../../lib/ipcError'
 export interface UseCompleteSaleResult {
   completing: boolean
   error: string | null
-  completeSale: (paymentMethod: PaymentMethod, discountCents: number) => Promise<SaleRecord | null>
+  completeSale: (
+    paymentMethod: PaymentMethod,
+    discountCents: number,
+    memberId?: string | null
+  ) => Promise<SaleRecord | null>
   clearError: () => void
 }
 
@@ -15,7 +19,11 @@ export function useCompleteSale(): UseCompleteSaleResult {
   const [error, setError] = useState<string | null>(null)
 
   const completeSale = useCallback(
-    async (paymentMethod: PaymentMethod, discountCents: number): Promise<SaleRecord | null> => {
+    async (
+      paymentMethod: PaymentMethod,
+      discountCents: number,
+      memberId: string | null = null
+    ): Promise<SaleRecord | null> => {
       const items = useCartStore.getState().items
       if (items.length === 0) {
         return null
@@ -31,7 +39,7 @@ export function useCompleteSale(): UseCompleteSaleResult {
       setCompleting(true)
       setError(null)
       try {
-        const sale = await window.api.sales.complete(lines, paymentMethod, discountCents)
+        const sale = await window.api.sales.complete(lines, paymentMethod, discountCents, memberId)
         useCartStore.getState().clear()
         return sale
       } catch (err) {

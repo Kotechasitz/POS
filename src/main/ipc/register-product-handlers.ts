@@ -6,7 +6,9 @@ import {
   searchProducts,
   getProductByBarcode
 } from '../database/repositories/product-repository'
+import { getStockHistory } from '../database/repositories/stock-history-repository'
 import type { CreateProductInput, ProductRecord, UpdateProductInput } from '../../shared/product'
+import type { StockHistoryEntry } from '../../shared/stockHistory'
 
 export function registerProductHandlers(db: BetterSQLite3Database): void {
   ipcMain.handle('products:list', (_event, query?: string): ProductRecord[] => {
@@ -23,5 +25,12 @@ export function registerProductHandlers(db: BetterSQLite3Database): void {
 
   ipcMain.handle('products:getByBarcode', (_event, barcode: string): ProductRecord | null => {
     return getProductByBarcode(db, barcode) ?? null
+  })
+
+  ipcMain.handle('products:stockHistory', (_event, productId: unknown): StockHistoryEntry[] => {
+    if (typeof productId !== 'string' || productId.trim().length === 0) {
+      throw new Error(`Invalid product id: ${String(productId)}`)
+    }
+    return getStockHistory(db, productId)
   })
 }

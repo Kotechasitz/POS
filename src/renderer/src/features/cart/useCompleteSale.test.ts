@@ -31,6 +31,8 @@ describe('useCompleteSale', () => {
       status: 'COMPLETED',
       paymentMethod: 'CASH',
       discountCents: 0,
+      memberId: null,
+      memberDiscountCents: 0,
       createdAt: '2026-09-03T00:00:00.000Z',
       items: [
         {
@@ -56,7 +58,8 @@ describe('useCompleteSale', () => {
     expect(window.api.sales.complete).toHaveBeenCalledWith(
       [{ productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 2 }],
       'CASH',
-      0
+      0,
+      null
     )
     expect(returned).toEqual(sale)
     expect(useCartStore.getState().items).toHaveLength(0)
@@ -71,6 +74,8 @@ describe('useCompleteSale', () => {
       status: 'COMPLETED',
       paymentMethod: 'CASH',
       discountCents: 500,
+      memberId: null,
+      memberDiscountCents: 0,
       createdAt: '2026-09-03T00:00:00.000Z',
       items: []
     }
@@ -85,7 +90,37 @@ describe('useCompleteSale', () => {
     expect(window.api.sales.complete).toHaveBeenCalledWith(
       [{ productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 2 }],
       'CASH',
-      500
+      500,
+      null
+    )
+  })
+
+  it('sends the member id through to window.api.sales.complete', async () => {
+    useCartStore.setState({ items: [coke] })
+    const sale: SaleRecord = {
+      id: 'sale-1',
+      totalCents: 3800,
+      status: 'COMPLETED',
+      paymentMethod: 'QR',
+      discountCents: 0,
+      memberId: 'm-1',
+      memberDiscountCents: 200,
+      createdAt: '2026-09-03T00:00:00.000Z',
+      items: []
+    }
+    ;(window.api.sales.complete as ReturnType<typeof vi.fn>).mockResolvedValue(sale)
+
+    const { result } = renderHook(() => useCompleteSale())
+
+    await act(async () => {
+      await result.current.completeSale('QR', 0, 'm-1')
+    })
+
+    expect(window.api.sales.complete).toHaveBeenCalledWith(
+      [{ productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 2 }],
+      'QR',
+      0,
+      'm-1'
     )
   })
 
@@ -145,6 +180,8 @@ describe('useCompleteSale', () => {
       status: 'COMPLETED',
       paymentMethod: 'CASH',
       discountCents: 0,
+      memberId: null,
+      memberDiscountCents: 0,
       createdAt: '2026-09-03T00:00:00.000Z',
       items: []
     })

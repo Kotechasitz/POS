@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import ProductsPage from './ProductsPage'
 import type { ProductRecord } from '../../../../shared/product'
 import type { CategoryRecord } from '../../../../shared/category'
+import type { StockHistoryEntry } from '../../../../shared/stockHistory'
 
 const beverages: CategoryRecord = { id: '1', name: 'Beverages', createdAt: '', updatedAt: '' }
 
@@ -325,5 +326,70 @@ describe('ProductsPage', () => {
     // "Beverages" also appears as a filter-dropdown <option> — target the
     // table cell specifically so this doesn't collide with it.
     expect(screen.getByRole('cell', { name: 'Beverages' })).toBeInTheDocument()
+  })
+
+  it("opens a product's stock history from its History button and closes it again", async () => {
+    const user = userEvent.setup()
+    const stockHistory = vi.fn().mockResolvedValue([
+      {
+        id: 'h1',
+        productId: '1',
+        type: 'INITIAL',
+        quantity: 5,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        referenceId: null,
+        billNumber: null
+      }
+    ])
+    window.api.products.stockHistory = stockHistory
+    render(<ProductsPage />)
+    await waitFor(() => expect(screen.getByText('Water')).toBeInTheDocument())
+
+    await user.click(screen.getByRole('button', { name: 'History for Water' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Stock History — Water' })
+    expect(stockHistory).toHaveBeenCalledWith('1')
+    expect(await within(dialog).findByRole('cell', { name: 'Initial stock' })).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it("never shows one product's slow history under another product's History", async () => {
+    const user = userEvent.setup()
+    ;(window.api.products.list as ReturnType<typeof vi.fn>).mockResolvedValue([
+      existing,
+      secondExisting
+    ])
+    let resolveWater: (entries: StockHistoryEntry[]) => void = () => {}
+    const waterHistory = new Promise<StockHistoryEntry[]>((resolve) => {
+      resolveWater = resolve
+    })
+    const chipsEntry: StockHistoryEntry = {
+      id: 'c1',
+      productId: '2',
+      type: 'INITIAL',
+      quantity: 20,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      referenceId: null,
+      billNumber: null
+    }
+    window.api.products.stockHistory = vi.fn((productId: string) =>
+      productId === '1' ? waterHistory : Promise.resolve([chipsEntry])
+    )
+    render(<ProductsPage />)
+    await waitFor(() => expect(screen.getByText('Chips')).toBeInTheDocument())
+
+    await user.click(screen.getByRole('button', { name: 'History for Water' }))
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    await user.click(screen.getByRole('button', { name: 'History for Chips' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Stock History — Chips' })
+    await within(dialog).findByRole('cell', { name: '+20' })
+
+    resolveWater([{ ...chipsEntry, id: 'w1', productId: '1', type: 'SALE', quantity: -9 }])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(within(dialog).queryByRole('cell', { name: '-9' })).not.toBeInTheDocument()
+    expect(within(dialog).getAllByRole('row')).toHaveLength(2)
   })
 })

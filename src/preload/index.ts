@@ -11,6 +11,9 @@ import type {
   TopProduct
 } from '../shared/dashboard'
 import type { SaleListItem } from '../shared/salesHistory'
+import type { StockHistoryEntry } from '../shared/stockHistory'
+import type { BackupInfo, BackupStatus } from '../shared/backup'
+import type { MemberInput, MemberRecord } from '../shared/member'
 
 // Custom APIs for renderer
 const api = {
@@ -22,7 +25,9 @@ const api = {
     update: (id: string, input: UpdateProductInput): Promise<ProductRecord> =>
       ipcRenderer.invoke('products:update', id, input),
     getByBarcode: (barcode: string): Promise<ProductRecord | null> =>
-      ipcRenderer.invoke('products:getByBarcode', barcode)
+      ipcRenderer.invoke('products:getByBarcode', barcode),
+    stockHistory: (productId: string): Promise<StockHistoryEntry[]> =>
+      ipcRenderer.invoke('products:stockHistory', productId)
   },
   categories: {
     list: (): Promise<CategoryRecord[]> => ipcRenderer.invoke('categories:list'),
@@ -35,8 +40,19 @@ const api = {
     complete: (
       items: SaleLineInput[],
       paymentMethod: PaymentMethod,
-      discountCents: number
-    ): Promise<SaleRecord> => ipcRenderer.invoke('sales:complete', items, paymentMethod, discountCents)
+      discountCents: number,
+      memberId?: string | null
+    ): Promise<SaleRecord> =>
+      ipcRenderer.invoke('sales:complete', items, paymentMethod, discountCents, memberId)
+  },
+  members: {
+    findByPhone: (phone: string): Promise<MemberRecord | null> =>
+      ipcRenderer.invoke('members:findByPhone', phone),
+    create: (input: MemberInput): Promise<MemberRecord> =>
+      ipcRenderer.invoke('members:create', input),
+    update: (id: string, input: MemberInput): Promise<MemberRecord> =>
+      ipcRenderer.invoke('members:update', id, input),
+    list: (search?: string): Promise<MemberRecord[]> => ipcRenderer.invoke('members:list', search)
   },
   dashboard: {
     // `referenceDateIso` lets a caller pin all three period-scoped calls to
@@ -68,6 +84,12 @@ const api = {
   images: {
     pickProductImage: (): Promise<{ path: string; previewDataUrl: string } | null> =>
       ipcRenderer.invoke('images:pickProductImage')
+  },
+  backup: {
+    getStatus: (): Promise<BackupStatus> => ipcRenderer.invoke('backup:getStatus'),
+    chooseFolder: (): Promise<BackupStatus | null> => ipcRenderer.invoke('backup:chooseFolder'),
+    list: (): Promise<BackupInfo[]> => ipcRenderer.invoke('backup:list'),
+    restore: (name: string): Promise<void> => ipcRenderer.invoke('backup:restore', name)
   }
 }
 

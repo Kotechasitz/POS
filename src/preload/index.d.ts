@@ -10,6 +10,9 @@ import type {
   TopProduct
 } from '../shared/dashboard'
 import type { SaleListItem } from '../shared/salesHistory'
+import type { StockHistoryEntry } from '../shared/stockHistory'
+import type { BackupInfo, BackupStatus } from '../shared/backup'
+import type { MemberInput, MemberRecord } from '../shared/member'
 
 declare global {
   interface Window {
@@ -21,6 +24,7 @@ declare global {
         create: (input: CreateProductInput) => Promise<ProductRecord>
         update: (id: string, input: UpdateProductInput) => Promise<ProductRecord>
         getByBarcode: (barcode: string) => Promise<ProductRecord | null>
+        stockHistory: (productId: string) => Promise<StockHistoryEntry[]>
       }
       categories: {
         list: () => Promise<CategoryRecord[]>
@@ -32,8 +36,15 @@ declare global {
         complete: (
           items: SaleLineInput[],
           paymentMethod: PaymentMethod,
-          discountCents: number
+          discountCents: number,
+          memberId?: string | null
         ) => Promise<SaleRecord>
+      }
+      members: {
+        findByPhone: (phone: string) => Promise<MemberRecord | null>
+        create: (input: MemberInput) => Promise<MemberRecord>
+        update: (id: string, input: MemberInput) => Promise<MemberRecord>
+        list: (search?: string) => Promise<MemberRecord[]>
       }
       dashboard: {
         stats: (period: DashboardPeriod, referenceDateIso?: string) => Promise<DashboardStats>
@@ -53,6 +64,12 @@ declare global {
       }
       images: {
         pickProductImage: () => Promise<{ path: string; previewDataUrl: string } | null>
+      }
+      backup: {
+        getStatus: () => Promise<BackupStatus>
+        chooseFolder: () => Promise<BackupStatus | null>
+        list: () => Promise<BackupInfo[]>
+        restore: (name: string) => Promise<void>
       }
     }
   }

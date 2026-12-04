@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, ipcMain, dialog, protocol, net } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, dialog, protocol, net, screen } from 'electron'
 import { join } from 'path'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -6,20 +6,53 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { count } from 'drizzle-orm'
 import icon from '../../resources/icon.png?asset'
 import { createDbClient, type DbClient } from './database/client'
-import { getDbPath, getMigrationsPath, getProductImagesPath } from './database/db-path'
+import {
+  getBackupSettingsPath,
+  getDbPath,
+  getDefaultBackupFolder,
+  getMigrationsPath,
+  getProductImagesPath
+} from './database/db-path'
 import { products } from './database/schema'
 import { registerProductHandlers } from './ipc/register-product-handlers'
 import { registerCategoryHandlers } from './ipc/register-category-handlers'
 import { registerSaleHandlers } from './ipc/register-sale-handlers'
 import { registerDashboardHandlers } from './ipc/register-dashboard-handlers'
 import { registerSalesHistoryHandlers } from './ipc/register-sales-history-handlers'
+import { registerMemberHandlers } from './ipc/register-member-handlers'
 import { registerImageHandlers } from './ipc/register-image-handlers'
+import { registerBackupHandlers } from './ipc/register-backup-handlers'
+import { installQuitBackup } from './backup/quit-backup'
+import { readLastDataWrite } from './backup/backup-service'
+import { blockCloseWhileRestoring, blockReloadWhileRestoring } from './backup/restore-guard'
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app-image', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
 ])
 
 let dbClient: DbClient
+let backupOnQuit: () => Promise<void> = async () => undefined
+let isRestoring: () => boolean = () => false
+
+const AFTER_RESTORE_ARG = '--after-restore'
+
+// A second copy would open the same database and write the same backup folder: it hands over to
+// the running window and quits.
+const isPrimaryInstance = app.requestSingleInstanceLock()
+if (!isPrimaryInstance) {
+  app.quit()
+}
+
+app.on('second-instance', () => {
+  const [window] = BrowserWindow.getAllWindows()
+  if (!window) {
+    return
+  }
+  if (window.isMinimized()) {
+    window.restore()
+  }
+  window.focus()
+})
 
 export function getDb(): DbClient {
   if (!dbClient) {
@@ -29,10 +62,14 @@ export function getDb(): DbClient {
 }
 
 function createWindow(): void {
+  // Fit the work area: a 1366x768 screen leaves about 728px above the taskbar.
+  const workArea = screen.getPrimaryDisplay().workAreaSize
   // Create the browser window.
   const mainWindow = new BrowserWindow({
-    width: 900,
-    height: 670,
+    width: Math.min(1280, workArea.width),
+    height: Math.min(800, workArea.height),
+    minWidth: Math.min(1024, workArea.width),
+    minHeight: Math.min(700, workArea.height),
     show: false,
     autoHideMenuBar: true,
     ...(process.platform === 'linux' ? { icon } : {}),
@@ -45,6 +82,10 @@ function createWindow(): void {
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()
   })
+
+  // While a restore replaces the data the window can't be closed or reloaded away from under it.
+  blockCloseWhileRestoring(mainWindow, () => isRestoring())
+  blockReloadWhileRestoring(mainWindow.webContents, () => isRestoring())
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
     shell.openExternal(details.url)
@@ -64,6 +105,9 @@ function createWindow(): void {
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
 app.whenReady().then(async () => {
+  if (!isPrimaryInstance) {
+    return
+  }
   // Set app user model id for windows
   electronApp.setAppUserModelId('com.kotechasitz.pos')
 
@@ -84,6 +128,7 @@ app.whenReady().then(async () => {
     optimizer.watchWindowShortcuts(window)
   })
 
+  const lastDataWrite = await readLastDataWrite(getDbPath())
   try {
     dbClient = createDbClient(getDbPath(), getMigrationsPath())
   } catch (err) {
@@ -105,9 +150,28 @@ app.whenReady().then(async () => {
   registerSaleHandlers(dbClient.db)
   registerDashboardHandlers(dbClient.db)
   registerSalesHistoryHandlers(dbClient.db)
+  registerMemberHandlers(dbClient.db)
   registerImageHandlers()
+  const backupHandlers = registerBackupHandlers({
+    sqlite: dbClient.sqlite,
+    closeDb: () => dbClient.sqlite.close(),
+    dbPath: getDbPath(),
+    imagesDir: getProductImagesPath(),
+    settingsPath: getBackupSettingsPath(),
+    defaultFolder: getDefaultBackupFolder(),
+    relaunch: () => {
+      app.relaunch({ args: [...process.argv.slice(1), AFTER_RESTORE_ARG] })
+      // relaunch already waits for this process to exit; releasing first means the new instance
+      // can never find the lock still held.
+      app.releaseSingleInstanceLock()
+      app.exit(0)
+    }
+  })
+  backupOnQuit = backupHandlers.backupOnQuit
+  isRestoring = backupHandlers.isRestoring
 
   createWindow()
+  void backupHandlers.backupOnStartup(lastDataWrite, process.argv.includes(AFTER_RESTORE_ARG))
 
   app.on('activate', function () {
     // On macOS it's common to re-create a window in the app when the
@@ -115,6 +179,14 @@ app.whenReady().then(async () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })
+
+// The backup runs while quitting is held (see installQuitBackup), then the database is closed.
+installQuitBackup(
+  app,
+  () => backupOnQuit(),
+  () => dbClient?.sqlite.close(),
+  () => isRestoring()
+)
 
 app.on('will-quit', () => {
   dbClient?.sqlite.close()

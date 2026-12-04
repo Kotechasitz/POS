@@ -1,0 +1,1 @@
+CREATE INDEX `stock_transactions_product_id_idx` ON `stock_transactions` (`product_id`);

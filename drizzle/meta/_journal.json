@@ -36,6 +36,20 @@
       "when": 1788630489225,
       "tag": "0004_cuddly_ma_gnuci",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796271551171,
+      "tag": "0005_bored_tana_nile",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796284167530,
+      "tag": "0006_low_the_spike",
+      "breakpoints": true
     }
   ]
 }

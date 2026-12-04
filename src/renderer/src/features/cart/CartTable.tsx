@@ -25,6 +25,14 @@ function CartIcon(): React.JSX.Element {
   )
 }
 
+function RemoveIcon(): React.JSX.Element {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 function CartTable({
   items,
   onIncrement,
@@ -42,11 +50,12 @@ function CartTable({
     )
   }
 
+  // CSS grid (main.css "Cart list") lays each row out as one compact line; the
+  // table stays so every value keeps its own cell.
   return (
-    <table className="products-table">
+    <table className="products-table cart-table">
       <thead>
         <tr>
-          <th>Barcode</th>
           <th>Product</th>
           <th className="col-price">Unit Price</th>
           <th className="col-stock">Qty</th>
@@ -57,10 +66,13 @@ function CartTable({
       <tbody>
         {items.map((item) => (
           <tr key={item.productId}>
-            <td className="cell-barcode">{item.barcode}</td>
-            <td>{item.name}</td>
-            <td className="cell-price">{Money.fromCents(item.unitPriceCents).format()}</td>
-            <td className="cell-stock">
+            <td className="cart-cell-name" title={item.name}>
+              {item.name}
+            </td>
+            <td className="cell-price cart-cell-unit">
+              {Money.fromCents(item.unitPriceCents).format()}
+            </td>
+            <td className="cell-stock cart-cell-qty">
               <div className="qty-stepper">
                 <button
                   type="button"
@@ -83,15 +95,18 @@ function CartTable({
                 </button>
               </div>
             </td>
-            <td className="cell-price">{Money.fromCents(lineTotalCents(item)).format()}</td>
-            <td className="cell-actions">
+            <td className="cell-price cart-cell-total">
+              {Money.fromCents(lineTotalCents(item)).format()}
+            </td>
+            <td className="cell-actions cart-cell-remove">
               <button
                 type="button"
-                className="btn btn-secondary"
+                className="btn btn-secondary btn-icon btn-danger-text"
                 onClick={() => onRemove(item.productId)}
                 disabled={disabled}
               >
-                Remove
+                <RemoveIcon />
+                <span className="sr-only">Remove</span>
               </button>
             </td>
           </tr>

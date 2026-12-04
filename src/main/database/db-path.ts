@@ -35,3 +35,20 @@ export function getProductImagesPath(): string {
   }
   return path.join(app.getPath('userData'), 'product-images')
 }
+
+// Where backups go until the user picks a folder, and the file that remembers that choice. In dev
+// both stay project-local: a dev run and the installed app share the same userData folder, so a
+// folder picked while developing must not leak into the shop's install.
+export function getDefaultBackupFolder(): string {
+  if (is.dev) {
+    return path.resolve(process.cwd(), 'dev-backups')
+  }
+  return path.join(app.getPath('userData'), 'backups')
+}
+
+export function getBackupSettingsPath(): string {
+  if (is.dev) {
+    return path.resolve(process.cwd(), 'dev-backup-settings.json')
+  }
+  return path.join(app.getPath('userData'), 'backup-settings.json')
+}

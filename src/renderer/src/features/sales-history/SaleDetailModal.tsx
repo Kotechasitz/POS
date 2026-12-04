@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import type { SaleRecord } from '../../../../shared/sale'
 import { Money } from '../../../../shared/money'
+import { MEMBER_DISCOUNT_PERCENT } from '../../../../shared/member'
 import { formatDateTime } from '../../lib/formatDate'
 
 export interface SaleDetailModalProps {
@@ -35,6 +36,9 @@ function SaleDetailModal({ sale, onClose }: SaleDetailModalProps): React.JSX.Ele
       >
         <h2 id="sale-detail-title">Sale Detail</h2>
         <p className="sale-detail-meta">{formatDateTime(sale.createdAt)}</p>
+        {sale.memberName && (
+          <p className="sale-detail-meta">{`Member: ${sale.memberName} (${sale.memberPhone})`}</p>
+        )}
 
         {sale.status === 'VOID' && sale.voidReason && (
           <p role="alert" className="alert alert-danger">
@@ -63,6 +67,25 @@ function SaleDetailModal({ sale, onClose }: SaleDetailModalProps): React.JSX.Ele
           </tbody>
         </table>
 
+        {(sale.discountCents > 0 || sale.memberDiscountCents > 0) && (
+          <p className="sale-detail-total">
+            Subtotal:{' '}
+            {Money.fromCents(sale.totalCents)
+              .add(Money.fromCents(sale.discountCents))
+              .add(Money.fromCents(sale.memberDiscountCents))
+              .format()}
+          </p>
+        )}
+        {sale.discountCents > 0 && (
+          <p className="sale-detail-total">
+            Discount: −{Money.fromCents(sale.discountCents).format()}
+          </p>
+        )}
+        {sale.memberDiscountCents > 0 && (
+          <p className="sale-detail-total">
+            {`Member discount (${MEMBER_DISCOUNT_PERCENT}%): −${Money.fromCents(sale.memberDiscountCents).format()}`}
+          </p>
+        )}
         <p className="sale-detail-total">Total: {Money.fromCents(sale.totalCents).format()}</p>
 
         <div className="modal-actions">

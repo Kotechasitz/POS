@@ -20,6 +20,7 @@ import { registerSaleHandlers } from './register-sale-handlers'
 import { createDbClient, type DbClient } from '../database/client'
 import { createProduct } from '../database/repositories/product-repository'
 import { InsufficientStockError } from '../database/repositories/sale-repository'
+import { createMember, MemberNotFoundError } from '../database/repositories/member-repository'
 import type { SaleLineInput, SaleRecord } from '../../shared/sale'
 
 describe('registerSaleHandlers', () => {
@@ -101,5 +102,33 @@ describe('registerSaleHandlers', () => {
     expect(sale.paymentMethod).toBe('QR')
     expect(sale.discountCents).toBe(500)
     expect(sale.totalCents).toBe(1500)
+    expect(sale.memberId).toBeNull()
+    expect(sale.memberDiscountCents).toBe(0)
+  })
+
+  it('sales:complete applies the member discount when a memberId is passed', () => {
+    const water = createProduct(client.db, {
+      barcode: '222',
+      name: 'Water',
+      priceCents: 1000,
+      stock: 5
+    })
+    const member = createMember(client.db, { phone: '0812345678', name: 'Somchai' })
+    const completeHandler = handlers.get('sales:complete')!
+    const line: SaleLineInput = {
+      productId: water.id,
+      productName: water.name,
+      unitPriceCents: water.priceCents,
+      quantity: 2
+    }
+
+    const sale = completeHandler({}, [line], 'CASH', 500, member.id) as SaleRecord
+
+    expect(sale.memberId).toBe(member.id)
+    expect(sale.memberDiscountCents).toBe(75)
+    expect(sale.totalCents).toBe(1425)
+    expect(() => completeHandler({}, [line], 'CASH', 0, 'no-such-member')).toThrow(
+      MemberNotFoundError
+    )
   })
 })

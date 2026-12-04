@@ -10,5 +10,11 @@ dev.db-journal
 dev.db-wal
 dev.db-shm
 dev-product-images/
+dev.db.restore-tmp*
+dev.db.pre-restore*
+dev-product-images.restore-tmp/
+dev-product-images.pre-restore/
+dev-backups/
+dev-backup-settings.json
 
 .sf/

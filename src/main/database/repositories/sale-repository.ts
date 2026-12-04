@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
-import { products, sales, saleItems, stockTransactions } from '../schema'
+import { members, products, sales, saleItems, stockTransactions } from '../schema'
 import type { SaleLineInput, SaleItemRecord, SaleRecord, PaymentMethod } from '../../../shared/sale'
 import { PAYMENT_METHODS } from '../../../shared/sale'
 import { Money } from '../../../shared/money'
+import { memberDiscountCents } from '../../../shared/member'
 import { ProductNotFoundError } from './product-repository'
+import { MemberNotFoundError } from './member-repository'
 
 export class SaleValidationError extends Error {
   constructor(message: string) {
@@ -65,11 +67,18 @@ function validateDiscountCents(discountCents: number): void {
   }
 }
 
+function validateMemberId(memberId: string | null): void {
+  if (memberId !== null && (typeof memberId !== 'string' || memberId.trim().length === 0)) {
+    throw new SaleValidationError(`Invalid member id: ${String(memberId)}`)
+  }
+}
+
 export function completeSale(
   db: BetterSQLite3Database,
   items: SaleLineInput[],
   paymentMethod: PaymentMethod,
-  discountCents: number = 0
+  discountCents: number = 0,
+  memberId: string | null = null
 ): SaleRecord {
   if (items.length === 0) {
     throw new EmptyCartError()
@@ -77,6 +86,7 @@ export function completeSale(
   items.forEach(validateLine)
   validatePaymentMethod(paymentMethod)
   validateDiscountCents(discountCents)
+  validateMemberId(memberId)
 
   // better-sqlite3 transactions are synchronous: this whole callback runs
   // inside one BEGIN/COMMIT, and throwing anywhere in it rolls everything
@@ -146,7 +156,16 @@ export function completeSale(
         `Discount (${discountCents}) cannot exceed the subtotal (${subtotal.cents})`
       )
     }
-    const total = subtotal.subtract(Money.fromCents(discountCents))
+    // The member discount is always recomputed here from memberId; the renderer's figure is
+    // only a preview. An unknown member throws and rolls the whole sale back.
+    if (memberId !== null && !tx.select().from(members).where(eq(members.id, memberId)).get()) {
+      throw new MemberNotFoundError(memberId)
+    }
+    const memberDiscount =
+      memberId === null ? 0 : memberDiscountCents(subtotal.cents, discountCents)
+    const total = subtotal
+      .subtract(Money.fromCents(discountCents))
+      .subtract(Money.fromCents(memberDiscount))
 
     tx.insert(sales)
       .values({
@@ -155,6 +174,8 @@ export function completeSale(
         status: 'COMPLETED',
         paymentMethod,
         discountCents,
+        memberId,
+        memberDiscountCents: memberDiscount,
         createdAt: now
       })
       .run()
@@ -169,6 +190,8 @@ export function completeSale(
       status: 'COMPLETED',
       paymentMethod,
       discountCents,
+      memberId,
+      memberDiscountCents: memberDiscount,
       createdAt: now,
       items: itemRecords
     }

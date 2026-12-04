@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { eq, like, or } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
-import { products, categories } from '../schema'
+import { products, categories, stockTransactions } from '../schema'
 import type { ProductRecord, CreateProductInput, UpdateProductInput } from '../../../shared/product'
+import type { StockTransactionType } from '../../../shared/stockHistory'
 import { storeProductImage, deleteProductImage } from '../../storage/product-images'
 import { isUniqueConstraintError } from '../db-errors'
 
@@ -71,6 +72,18 @@ function validateCategoryId(
   }
 }
 
+function recordStockChange(
+  tx: Pick<BetterSQLite3Database, 'insert'>,
+  productId: string,
+  type: Extract<StockTransactionType, 'INITIAL' | 'ADJUST'>,
+  quantity: number,
+  createdAt: string
+): void {
+  tx.insert(stockTransactions)
+    .values({ id: randomUUID(), productId, type, quantity, referenceId: null, createdAt })
+    .run()
+}
+
 export function getProductById(db: BetterSQLite3Database, id: string): ProductRecord | undefined {
   return db.select().from(products).where(eq(products.id, id)).get() as ProductRecord | undefined
 }
@@ -107,7 +120,12 @@ export function createProduct(db: BetterSQLite3Database, input: CreateProductInp
   }
 
   try {
-    db.insert(products).values(record).run()
+    db.transaction((tx) => {
+      tx.insert(products).values(record).run()
+      if (record.stock > 0) {
+        recordStockChange(tx, record.id, 'INITIAL', record.stock, now)
+      }
+    })
   } catch (err) {
     // The insert never committed — don't leave the just-stored image file
     // orphaned with nothing in the database referencing it.
@@ -177,19 +195,32 @@ export function updateProduct(
   const updatedAt = new Date().toISOString()
 
   try {
-    db.update(products)
-      .set({
-        barcode,
-        name,
-        priceCents: next.priceCents,
-        stock: next.stock,
-        isActive: next.isActive,
-        categoryId: next.categoryId,
-        imagePath: newImagePath,
-        updatedAt
-      })
-      .where(eq(products.id, id))
-      .run()
+    db.transaction((tx) => {
+      const current = tx
+        .select({ stock: products.stock })
+        .from(products)
+        .where(eq(products.id, id))
+        .get()
+      if (!current) {
+        throw new ProductNotFoundError(id)
+      }
+      if (next.stock !== current.stock) {
+        recordStockChange(tx, id, 'ADJUST', next.stock - current.stock, updatedAt)
+      }
+      tx.update(products)
+        .set({
+          barcode,
+          name,
+          priceCents: next.priceCents,
+          stock: next.stock,
+          isActive: next.isActive,
+          categoryId: next.categoryId,
+          imagePath: newImagePath,
+          updatedAt
+        })
+        .where(eq(products.id, id))
+        .run()
+    })
   } catch (err) {
     // The update never committed — clean up a file THIS call just stored
     // (nothing references it), and leave the pre-existing image file

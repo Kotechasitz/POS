@@ -17,6 +17,10 @@ function toLocalDay(iso: string): string {
   return `${year}-${month}-${day}`
 }
 
+function totalDiscount(sale: SaleListItem): Money {
+  return Money.fromCents(sale.discountCents).add(Money.fromCents(sale.memberDiscountCents))
+}
+
 function SalesHistoryPage(): React.JSX.Element {
   const { sales, loading, error, reload } = useSalesHistory()
   const [selectedSale, setSelectedSale] = useState<SaleRecord | null>(null)
@@ -194,7 +198,9 @@ function SalesHistoryPage(): React.JSX.Element {
                 <th>Date &amp; Time</th>
                 <th>Payment Method</th>
                 <th>Status</th>
+                <th>Member</th>
                 <th className="col-price">Total</th>
+                <th className="col-price">Discount</th>
                 <th className="col-stock">Items</th>
                 <th></th>
               </tr>
@@ -212,7 +218,11 @@ function SalesHistoryPage(): React.JSX.Element {
                       {sale.status === 'VOID' ? 'Void' : 'Completed'}
                     </span>
                   </td>
+                  <td>{sale.memberName ? `${sale.memberName} (${sale.memberPhone})` : '—'}</td>
                   <td className="cell-price">{Money.fromCents(sale.totalCents).format()}</td>
+                  <td className="cell-price">
+                    {totalDiscount(sale).cents > 0 ? `−${totalDiscount(sale).format()}` : '—'}
+                  </td>
                   <td className="cell-stock">{sale.itemCount}</td>
                   <td className="cell-actions">
                     <button
@@ -225,7 +235,7 @@ function SalesHistoryPage(): React.JSX.Element {
                     {sale.status !== 'VOID' && (
                       <button
                         type="button"
-                        className="btn btn-danger"
+                        className="btn btn-secondary btn-danger-text"
                         onClick={() => handleVoidClick(sale)}
                       >
                         Void

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vites
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { eq } from 'drizzle-orm'
 
 // This file's image storage must be isolated from product-images.test.ts's
 // dev-mode directory: both would otherwise resolve getProductImagesPath() to
@@ -32,6 +33,7 @@ import {
   CategoryNotFoundOnProductError
 } from './product-repository'
 import { createCategory } from './category-repository'
+import { stockTransactions } from '../schema'
 import { getProductImagesPath } from '../db-path'
 import { deleteProductImage } from '../../storage/product-images'
 
@@ -435,5 +437,132 @@ describe('product repository', () => {
     expect(fs.existsSync(path.join(getProductImagesPath(), created.imagePath as string))).toBe(true)
 
     deleteProductImage(created.imagePath as string)
+  })
+
+  function ledgerFor(productId: string): (typeof stockTransactions.$inferSelect)[] {
+    return client.db
+      .select()
+      .from(stockTransactions)
+      .where(eq(stockTransactions.productId, productId))
+      .all()
+  }
+
+  function failEveryLedgerInsert(): void {
+    client.sqlite.exec(
+      "CREATE TRIGGER fail_ledger BEFORE INSERT ON stock_transactions BEGIN SELECT RAISE(ABORT, 'ledger failure'); END"
+    )
+  }
+
+  it('records an INITIAL stock transaction when a product is created with stock', () => {
+    const created = createProduct(client.db, {
+      barcode: 'i1',
+      name: 'A',
+      priceCents: 100,
+      stock: 7
+    })
+
+    const rows = ledgerFor(created.id)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      type: 'INITIAL',
+      quantity: 7,
+      referenceId: null,
+      createdAt: created.createdAt
+    })
+  })
+
+  it('records no stock transaction when a product is created with zero stock', () => {
+    const created = createProduct(client.db, {
+      barcode: 'i0',
+      name: 'A',
+      priceCents: 100,
+      stock: 0
+    })
+
+    expect(ledgerFor(created.id)).toHaveLength(0)
+  })
+
+  it('records an ADJUST stock transaction with the signed delta when stock changes', () => {
+    const created = createProduct(client.db, {
+      barcode: 'a1',
+      name: 'A',
+      priceCents: 100,
+      stock: 0
+    })
+
+    const raised = updateProduct(client.db, created.id, { stock: 10 })
+    updateProduct(client.db, created.id, { stock: 4 })
+
+    const rows = ledgerFor(created.id)
+    expect(rows.map((row) => [row.type, row.quantity, row.referenceId])).toEqual([
+      ['ADJUST', 10, null],
+      ['ADJUST', -6, null]
+    ])
+    expect(rows[0].createdAt).toBe(raised.updatedAt)
+  })
+
+  it('records no stock transaction for an edit that does not change stock', () => {
+    const created = createProduct(client.db, {
+      barcode: 'a0',
+      name: 'A',
+      priceCents: 100,
+      stock: 0
+    })
+
+    updateProduct(client.db, created.id, { isActive: false })
+    updateProduct(client.db, created.id, { name: 'Renamed', stock: 0 })
+
+    expect(ledgerFor(created.id)).toHaveLength(0)
+  })
+
+  it('leaves stock and ledger unchanged when an update that changes stock hits a duplicate barcode', () => {
+    createProduct(client.db, { barcode: 'dup', name: 'A', priceCents: 100, stock: 0 })
+    const second = createProduct(client.db, { barcode: 'r1', name: 'B', priceCents: 100, stock: 3 })
+
+    expect(() => updateProduct(client.db, second.id, { barcode: 'dup', stock: 50 })).toThrow(
+      DuplicateBarcodeError
+    )
+
+    expect(getProductById(client.db, second.id)?.stock).toBe(3)
+    expect(ledgerFor(second.id).map((row) => row.type)).toEqual(['INITIAL'])
+  })
+
+  it('does not change stock when the ledger insert fails during an update', () => {
+    const created = createProduct(client.db, {
+      barcode: 'r2',
+      name: 'A',
+      priceCents: 100,
+      stock: 3
+    })
+    failEveryLedgerInsert()
+
+    expect(() => updateProduct(client.db, created.id, { name: 'Changed', stock: 9 })).toThrow(
+      'ledger failure'
+    )
+
+    expect(getProductById(client.db, created.id)).toMatchObject({ name: 'A', stock: 3 })
+  })
+
+  it('creates neither the product nor its stored image when the INITIAL ledger insert fails', () => {
+    const sourceFile = path.join(os.tmpdir(), `pos-product-image-ledger-fail-${Date.now()}.png`)
+    fs.writeFileSync(sourceFile, 'image-bytes')
+    const imagesDir = getProductImagesPath()
+    const before = fs.existsSync(imagesDir) ? fs.readdirSync(imagesDir) : []
+    failEveryLedgerInsert()
+
+    expect(() =>
+      createProduct(client.db, {
+        barcode: 'r3',
+        name: 'A',
+        priceCents: 100,
+        stock: 3,
+        imageSourcePath: sourceFile
+      })
+    ).toThrow('ledger failure')
+
+    fs.rmSync(sourceFile)
+    expect(getProductByBarcode(client.db, 'r3')).toBeUndefined()
+    const after = fs.existsSync(imagesDir) ? fs.readdirSync(imagesDir) : []
+    expect(after).toEqual(before)
   })
 })

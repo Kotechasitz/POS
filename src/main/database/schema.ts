@@ -39,6 +39,14 @@ type AssertProductRowMatchesContract = ProductRow extends ProductRecord
 // noUnusedLocals doesn't flag it — nothing is meant to import this type.
 export type ProductRowContractCheck = AssertProductRowMatchesContract
 
+export const members = sqliteTable('members', {
+  id: text('id').primaryKey(),
+  phone: text('phone').notNull().unique(),
+  name: text('name').notNull(),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull()
+})
+
 export const sales = sqliteTable(
   'sales',
   {
@@ -51,10 +59,13 @@ export const sales = sqliteTable(
     // application code never actually relies on this default.
     paymentMethod: text('payment_method').notNull().default('CASH'),
     discountCents: integer('discount_cents').notNull().default(0),
+    memberId: text('member_id').references(() => members.id),
+    memberDiscountCents: integer('member_discount_cents').notNull().default(0),
     createdAt: text('created_at').notNull()
   },
   (table) => ({
-    createdAtIdx: index('sales_created_at_idx').on(table.createdAt)
+    createdAtIdx: index('sales_created_at_idx').on(table.createdAt),
+    memberIdIdx: index('sales_member_id_idx').on(table.memberId)
   })
 )
 
@@ -72,16 +83,22 @@ export const saleItems = sqliteTable('sale_items', {
   totalCents: integer('total_cents').notNull()
 })
 
-export const stockTransactions = sqliteTable('stock_transactions', {
-  id: text('id').primaryKey(),
-  productId: text('product_id')
-    .notNull()
-    .references(() => products.id),
-  type: text('type').notNull(),
-  quantity: integer('quantity').notNull(),
-  referenceId: text('reference_id'),
-  createdAt: text('created_at').notNull()
-})
+export const stockTransactions = sqliteTable(
+  'stock_transactions',
+  {
+    id: text('id').primaryKey(),
+    productId: text('product_id')
+      .notNull()
+      .references(() => products.id),
+    type: text('type').notNull(),
+    quantity: integer('quantity').notNull(),
+    referenceId: text('reference_id'),
+    createdAt: text('created_at').notNull()
+  },
+  (table) => ({
+    productIdIdx: index('stock_transactions_product_id_idx').on(table.productId)
+  })
+)
 
 export const saleVoids = sqliteTable('sale_voids', {
   id: text('id').primaryKey(),

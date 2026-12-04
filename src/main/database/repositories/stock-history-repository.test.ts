@@ -1,0 +1,166 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
+import os from 'node:os'
+import { eq, sql } from 'drizzle-orm'
+
+const isMock = vi.hoisted(() => ({ dev: true }))
+vi.mock('@electron-toolkit/utils', () => ({ is: isMock }))
+vi.mock('electron', () => ({ app: { getPath: vi.fn() } }))
+
+import { createDbClient, type DbClient } from '../client'
+import { stockTransactions } from '../schema'
+import { createProduct, getProductById, updateProduct } from './product-repository'
+import { completeSale } from './sale-repository'
+import { listSales, voidSale } from './sales-history-repository'
+import { getStockHistory } from './stock-history-repository'
+import type { ProductRecord } from '../../../shared/product'
+import type { SaleRecord } from '../../../shared/sale'
+
+describe('getStockHistory', () => {
+  let dbFile: string
+  let client: DbClient
+
+  beforeEach(() => {
+    dbFile = path.join(os.tmpdir(), `pos-stock-history-repo-${Date.now()}-${Math.random()}.db`)
+    client = createDbClient(dbFile, path.resolve(__dirname, '../../../../drizzle'))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    client.sqlite.close()
+    if (fs.existsSync(dbFile)) fs.rmSync(dbFile)
+  })
+
+  function sell(product: ProductRecord, quantity: number): SaleRecord {
+    return completeSale(
+      client.db,
+      [{ productId: product.id, productName: product.name, unitPriceCents: 100, quantity }],
+      'CASH'
+    )
+  }
+
+  function ledgerSum(productId: string): number {
+    const row = client.db
+      .select({ total: sql<number>`COALESCE(SUM(${stockTransactions.quantity}), 0)` })
+      .from(stockTransactions)
+      .where(eq(stockTransactions.productId, productId))
+      .get()
+    return row!.total
+  }
+
+  it('returns an empty array for a product with no stock changes', () => {
+    const product = createProduct(client.db, { barcode: '1', name: 'A', priceCents: 100, stock: 0 })
+
+    expect(getStockHistory(client.db, product.id)).toEqual([])
+  })
+
+  it('keeps the ledger sum equal to product stock across create, sell, adjust and void', () => {
+    const product = createProduct(client.db, {
+      barcode: '1',
+      name: 'A',
+      priceCents: 100,
+      stock: 10
+    })
+    const expectLedgerToMatch = (stock: number): void => {
+      expect(getProductById(client.db, product.id)?.stock).toBe(stock)
+      expect(ledgerSum(product.id)).toBe(stock)
+    }
+
+    expectLedgerToMatch(10)
+    const sale = sell(product, 3)
+    expectLedgerToMatch(7)
+    updateProduct(client.db, product.id, { stock: 20 })
+    expectLedgerToMatch(20)
+    voidSale(client.db, sale.id, 'Wrong item')
+    expectLedgerToMatch(23)
+  })
+
+  it('lists newest first by createdAt', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-01-02T00:00:00.000Z'))
+    const product = createProduct(client.db, { barcode: '1', name: 'A', priceCents: 100, stock: 1 })
+    // Written later but stamped earlier, so insertion order alone would get this wrong.
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'))
+    updateProduct(client.db, product.id, { stock: 5 })
+
+    expect(getStockHistory(client.db, product.id).map((row) => row.type)).toEqual([
+      'INITIAL',
+      'ADJUST'
+    ])
+  })
+
+  it('orders rows sharing a createdAt by most recently written first', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'))
+    const product = createProduct(client.db, { barcode: '1', name: 'A', priceCents: 100, stock: 1 })
+    for (let stock = 2; stock <= 9; stock++) {
+      updateProduct(client.db, product.id, { stock: stock * stock })
+    }
+
+    const rows = getStockHistory(client.db, product.id)
+
+    expect(rows.map((row) => row.quantity)).toEqual([17, 15, 13, 11, 9, 7, 5, 3, 1])
+    expect(rows.at(-1)?.type).toBe('INITIAL')
+  })
+
+  it("gives SALE and VOID rows the sales history bill number, and only this product's rows", () => {
+    const product = createProduct(client.db, {
+      barcode: '1',
+      name: 'A',
+      priceCents: 100,
+      stock: 10
+    })
+    const other = createProduct(client.db, { barcode: '2', name: 'B', priceCents: 100, stock: 10 })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2030-01-01T00:00:00.000Z'))
+    sell(other, 1)
+    vi.setSystemTime(new Date('2030-01-02T00:00:00.000Z'))
+    const sale = sell(product, 2)
+    vi.setSystemTime(new Date('2030-01-03T00:00:00.000Z'))
+    voidSale(client.db, sale.id, 'Wrong item')
+
+    const rows = getStockHistory(client.db, product.id)
+    const billNumber = listSales(client.db).find((row) => row.id === sale.id)?.billNumber
+
+    expect(billNumber).toBe(2)
+    expect(rows.map((row) => [row.type, row.quantity, row.referenceId, row.billNumber])).toEqual([
+      ['VOID', 2, sale.id, billNumber],
+      ['SALE', -2, sale.id, billNumber],
+      ['INITIAL', 10, null, null]
+    ])
+    expect(rows.every((row) => row.productId === product.id)).toBe(true)
+  })
+
+  it('does not look up bill numbers when no row references a sale', () => {
+    const product = createProduct(client.db, { barcode: '1', name: 'A', priceCents: 100, stock: 3 })
+    updateProduct(client.db, product.id, { stock: 8 })
+    const selectSpy = vi.spyOn(client.db, 'select')
+
+    const rows = getStockHistory(client.db, product.id)
+
+    expect(rows).toHaveLength(2)
+    expect(rows.every((row) => row.billNumber === null)).toBe(true)
+    // Only the ledger read itself; the bill-number ranking query is skipped.
+    expect(selectSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('numbers sales that share a createdAt the way Sales History does', () => {
+    const product = createProduct(client.db, {
+      barcode: '1',
+      name: 'A',
+      priceCents: 100,
+      stock: 50
+    })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2030-01-01T00:00:00.000Z'))
+    const saleIds = [1, 2, 3, 4, 5].map(() => sell(product, 1).id)
+    const expected = new Map(listSales(client.db).map((sale) => [sale.id, sale.billNumber]))
+
+    const rows = getStockHistory(client.db, product.id).filter((row) => row.type === 'SALE')
+
+    expect(rows).toHaveLength(saleIds.length)
+    rows.forEach((row) => expect(row.billNumber).toBe(expected.get(row.referenceId!)))
+    expect(rows.map((row) => row.billNumber).sort()).toEqual([1, 2, 3, 4, 5])
+  })
+})

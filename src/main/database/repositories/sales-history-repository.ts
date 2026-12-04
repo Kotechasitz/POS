@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { eq, sql } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
-import { sales, saleItems, saleVoids, products, stockTransactions } from '../schema'
+import { sales, saleItems, saleVoids, products, stockTransactions, members } from '../schema'
 import type { SaleListItem } from '../../../shared/salesHistory'
 import type { SaleRecord, PaymentMethod, SaleStatus } from '../../../shared/sale'
 import { SaleValidationError } from './sale-repository'
@@ -12,6 +12,10 @@ export function listSales(db: BetterSQLite3Database): SaleListItem[] {
     .select({
       id: sales.id,
       totalCents: sales.totalCents,
+      discountCents: sales.discountCents,
+      memberDiscountCents: sales.memberDiscountCents,
+      memberName: members.name,
+      memberPhone: members.phone,
       createdAt: sales.createdAt,
       status: sales.status,
       paymentMethod: sales.paymentMethod,
@@ -19,8 +23,10 @@ export function listSales(db: BetterSQLite3Database): SaleListItem[] {
     })
     .from(sales)
     .leftJoin(saleItems, eq(saleItems.saleId, sales.id))
+    .leftJoin(members, eq(members.id, sales.memberId))
     .groupBy(sales.id)
-    .orderBy(sales.createdAt)
+    // id pins the tie order of equal createdAt; getBillNumbers ranks with the same two keys.
+    .orderBy(sales.createdAt, sales.id)
     .all()
 
   // Number oldest-to-newest (stable, creation-order bill numbers), then
@@ -35,14 +41,42 @@ export function listSales(db: BetterSQLite3Database): SaleListItem[] {
     .reverse()
 }
 
+// Bill numbers for just the given sales, ranked exactly as listSales ranks them but over the
+// sales table alone (no item join or aggregation).
+export function getBillNumbers(
+  db: BetterSQLite3Database,
+  saleIds: ReadonlySet<string>
+): Map<string, number> {
+  const billNumbers = new Map<string, number>()
+  if (saleIds.size === 0) {
+    return billNumbers
+  }
+  db.select({ id: sales.id })
+    .from(sales)
+    .orderBy(sales.createdAt, sales.id)
+    .all()
+    .forEach(({ id }, index) => {
+      if (saleIds.has(id)) {
+        billNumbers.set(id, index + 1)
+      }
+    })
+  return billNumbers
+}
+
 export function getSaleWithItems(
   db: BetterSQLite3Database,
   saleId: string
 ): SaleRecord | undefined {
-  const sale = db.select().from(sales).where(eq(sales.id, saleId)).get()
-  if (!sale) {
+  const row = db
+    .select({ sale: sales, memberName: members.name, memberPhone: members.phone })
+    .from(sales)
+    .leftJoin(members, eq(members.id, sales.memberId))
+    .where(eq(sales.id, saleId))
+    .get()
+  if (!row) {
     return undefined
   }
+  const { sale, memberName, memberPhone } = row
   const items = db.select().from(saleItems).where(eq(saleItems.saleId, saleId)).all()
   // A sale can only ever be voided once, so at most one row exists here.
   const voidRecord = db.select().from(saleVoids).where(eq(saleVoids.saleId, saleId)).get()
@@ -52,6 +86,10 @@ export function getSaleWithItems(
     status: sale.status as SaleStatus,
     paymentMethod: sale.paymentMethod as PaymentMethod,
     discountCents: sale.discountCents,
+    memberId: sale.memberId,
+    memberDiscountCents: sale.memberDiscountCents,
+    memberName,
+    memberPhone,
     createdAt: sale.createdAt,
     items,
     ...(voidRecord ? { voidReason: voidRecord.reason, voidedAt: voidRecord.voidedAt } : {})
@@ -132,6 +170,8 @@ export function voidSale(db: BetterSQLite3Database, saleId: string, reason: stri
       status: 'VOID',
       paymentMethod: sale.paymentMethod as PaymentMethod,
       discountCents: sale.discountCents,
+      memberId: sale.memberId,
+      memberDiscountCents: sale.memberDiscountCents,
       createdAt: sale.createdAt,
       items: items as SaleRecord['items'],
       voidReason: trimmedReason,

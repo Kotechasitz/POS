@@ -10,7 +10,8 @@ const held: HeldCart = {
   items: [
     { productId: '1', barcode: '111', name: 'Coke', unitPriceCents: 2000, stock: 5, quantity: 2 }
   ],
-  discountBaht: '',
+  discount: { mode: 'BAHT', input: '' },
+  member: null,
   heldAt: '2026-09-05T10:00:00.000Z'
 }
 
@@ -18,7 +19,8 @@ const untitledHeld: HeldCart = {
   id: 'held-2',
   label: null,
   items: [],
-  discountBaht: '',
+  discount: { mode: 'BAHT', input: '' },
+  member: null,
   heldAt: '2026-09-05T10:05:00.000Z'
 }
 

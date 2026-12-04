@@ -5,7 +5,7 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 import { products } from './schema'
 
 describe('database schema', () => {
-  it('creates all six MVP tables', () => {
+  it('creates every table', () => {
     const sqlite = new Database(':memory:')
     const db = drizzle(sqlite)
     migrate(db, { migrationsFolder: './drizzle' })
@@ -20,12 +20,39 @@ describe('database schema', () => {
 
     expect(tables).toEqual([
       'categories',
+      'members',
       'products',
       'sale_items',
       'sale_voids',
       'sales',
       'stock_transactions'
     ])
+    sqlite.close()
+  })
+
+  it('indexes stock_transactions by product_id for the per-product history read', () => {
+    const sqlite = new Database(':memory:')
+    migrate(drizzle(sqlite), { migrationsFolder: './drizzle' })
+
+    const plan = sqlite
+      .prepare('EXPLAIN QUERY PLAN SELECT * FROM stock_transactions WHERE product_id = ?')
+      .all('p1')
+      .map((row) => (row as { detail: string }).detail)
+
+    expect(plan.join(' ')).toContain('USING INDEX stock_transactions_product_id_idx')
+    sqlite.close()
+  })
+
+  it('indexes sales by member_id', () => {
+    const sqlite = new Database(':memory:')
+    migrate(drizzle(sqlite), { migrationsFolder: './drizzle' })
+
+    const plan = sqlite
+      .prepare('EXPLAIN QUERY PLAN SELECT * FROM sales WHERE member_id = ?')
+      .all('m1')
+      .map((row) => (row as { detail: string }).detail)
+
+    expect(plan.join(' ')).toContain('USING INDEX sales_member_id_idx')
     sqlite.close()
   })
 

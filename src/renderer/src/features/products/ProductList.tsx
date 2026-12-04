@@ -5,6 +5,7 @@ import { Money } from '../../../../shared/money'
 export interface ProductListProps {
   products: ProductRecord[]
   onEdit: (product: ProductRecord) => void
+  onShowHistory: (product: ProductRecord) => void
   categories: CategoryRecord[]
   query?: string
   categoryFilterActive?: boolean
@@ -27,6 +28,7 @@ function EmptyIcon(): React.JSX.Element {
 function ProductList({
   products,
   onEdit,
+  onShowHistory,
   categories,
   query,
   categoryFilterActive
@@ -97,6 +99,14 @@ function ProductList({
             <td className="cell-actions">
               <button type="button" className="btn btn-secondary" onClick={() => onEdit(product)}>
                 Edit
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => onShowHistory(product)}
+                aria-label={`History for ${product.name}`}
+              >
+                History
               </button>
             </td>
           </tr>

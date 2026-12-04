@@ -10,6 +10,8 @@ const sale: SaleRecord = {
   status: 'COMPLETED',
   paymentMethod: 'CASH',
   discountCents: 0,
+  memberId: null,
+  memberDiscountCents: 0,
   createdAt: '2026-09-03T10:00:00.000Z',
   items: [
     {
@@ -32,6 +34,72 @@ describe('SaleDetailModal', () => {
     expect(screen.getByText('฿20.00')).toBeInTheDocument()
     expect(screen.getByText('3')).toBeInTheDocument()
     expect(screen.getByText('Total: ฿60.00')).toBeInTheDocument()
+    expect(screen.queryByText(/Subtotal/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Discount/)).not.toBeInTheDocument()
+  })
+
+  it('shows Subtotal, Discount and Total for a discounted sale', () => {
+    // Lines sum to ฿60.00; ฿7.50 off leaves ฿52.50 paid.
+    render(
+      <SaleDetailModal sale={{ ...sale, discountCents: 750, totalCents: 5250 }} onClose={vi.fn()} />
+    )
+
+    expect(screen.getByText('Subtotal: ฿60.00')).toBeInTheDocument()
+    expect(screen.getByText('Discount: −฿7.50')).toBeInTheDocument()
+    expect(screen.getByText('Total: ฿52.50')).toBeInTheDocument()
+  })
+
+  it('shows the member, both discount lines, and a subtotal that adds both back', () => {
+    // ฿60.00 − ฿10.00 manual = ฿50.00; 5% of that is ฿2.50; ฿47.50 paid.
+    render(
+      <SaleDetailModal
+        sale={{
+          ...sale,
+          discountCents: 1000,
+          memberId: 'm-1',
+          memberDiscountCents: 250,
+          memberName: 'Somchai',
+          memberPhone: '0812345678',
+          totalCents: 4750
+        }}
+        onClose={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText('Member: Somchai (0812345678)')).toBeInTheDocument()
+    expect(screen.getByText('Subtotal: ฿60.00')).toBeInTheDocument()
+    expect(screen.getByText('Discount: −฿10.00')).toBeInTheDocument()
+    expect(screen.getByText('Member discount (5%): −฿2.50')).toBeInTheDocument()
+    expect(screen.getByText('Total: ฿47.50')).toBeInTheDocument()
+  })
+
+  it('shows the subtotal and member discount for a member sale with no manual discount', () => {
+    render(
+      <SaleDetailModal
+        sale={{
+          ...sale,
+          memberId: 'm-1',
+          memberDiscountCents: 300,
+          memberName: 'Somchai',
+          memberPhone: '0812345678',
+          totalCents: 5700
+        }}
+        onClose={vi.fn()}
+      />
+    )
+
+    expect(screen.getByText('Subtotal: ฿60.00')).toBeInTheDocument()
+    expect(screen.getByText('Member discount (5%): −฿3.00')).toBeInTheDocument()
+    expect(screen.queryByText(/^Discount:/)).not.toBeInTheDocument()
+    expect(screen.getByText('Total: ฿57.00')).toBeInTheDocument()
+  })
+
+  it('shows no member line for a sale without a member', () => {
+    render(
+      <SaleDetailModal sale={{ ...sale, memberName: null, memberPhone: null }} onClose={vi.fn()} />
+    )
+
+    expect(screen.queryByText(/Member/)).not.toBeInTheDocument()
   })
 
   it('calls onClose when the Close button is clicked', async () => {

@@ -12,8 +12,10 @@ import { sales, saleVoids, products, stockTransactions } from '../schema'
 import { createDbClient, type DbClient } from '../client'
 import { createProduct, getProductById, ProductNotFoundError } from './product-repository'
 import { completeSale, SaleValidationError } from './sale-repository'
+import { createMember } from './member-repository'
 import {
   listSales,
+  getBillNumbers,
   getSaleWithItems,
   voidSale,
   SaleNotFoundError,
@@ -108,6 +110,66 @@ describe('listSales', () => {
     expect(row.status).toBe('COMPLETED')
     expect(row.paymentMethod).toBe('QR')
   })
+
+  it("includes each sale's discount, 0 when none was given", () => {
+    const coke = createProduct(client.db, {
+      barcode: '111',
+      name: 'Coke',
+      priceCents: 2000,
+      stock: 50
+    })
+    const line = {
+      productId: coke.id,
+      productName: coke.name,
+      unitPriceCents: coke.priceCents,
+      quantity: 2
+    }
+    const full = completeSale(client.db, [line], 'CASH')
+    const discounted = completeSale(client.db, [line], 'CASH', 500)
+
+    const list = listSales(client.db)
+    expect(list.find((row) => row.id === full.id)).toMatchObject({
+      totalCents: 4000,
+      discountCents: 0
+    })
+    expect(list.find((row) => row.id === discounted.id)).toMatchObject({
+      totalCents: 3500,
+      discountCents: 500
+    })
+  })
+
+  it("includes each sale's member discount, name and phone, null when there is no member", () => {
+    const coke = createProduct(client.db, {
+      barcode: '111',
+      name: 'Coke',
+      priceCents: 2000,
+      stock: 50
+    })
+    const member = createMember(client.db, { phone: '0812345678', name: 'Somchai' })
+    const line = {
+      productId: coke.id,
+      productName: coke.name,
+      unitPriceCents: coke.priceCents,
+      quantity: 2
+    }
+    const plain = completeSale(client.db, [line], 'CASH')
+    const withMember = completeSale(client.db, [line, line], 'CASH', 0, member.id)
+
+    const list = listSales(client.db)
+    expect(list).toHaveLength(2)
+    expect(list.find((row) => row.id === plain.id)).toMatchObject({
+      memberDiscountCents: 0,
+      memberName: null,
+      memberPhone: null
+    })
+    expect(list.find((row) => row.id === withMember.id)).toMatchObject({
+      itemCount: 2,
+      totalCents: 7600,
+      memberDiscountCents: 400,
+      memberName: 'Somchai',
+      memberPhone: '0812345678'
+    })
+  })
 })
 
 describe('getSaleWithItems', () => {
@@ -143,8 +205,41 @@ describe('getSaleWithItems', () => {
     expect(detail?.status).toBe('COMPLETED')
     expect(detail?.paymentMethod).toBe('CASH')
     expect(detail?.discountCents).toBe(0)
+    expect(detail).toMatchObject({
+      memberId: null,
+      memberDiscountCents: 0,
+      memberName: null,
+      memberPhone: null
+    })
     expect(detail?.items).toHaveLength(1)
     expect(detail?.items[0]).toMatchObject({ productName: 'Coke', quantity: 3, totalCents: 6000 })
+  })
+
+  it("includes the member's id, discount, name and phone for a member sale", () => {
+    const coke = createProduct(client.db, {
+      barcode: '111',
+      name: 'Coke',
+      priceCents: 2000,
+      stock: 50
+    })
+    const member = createMember(client.db, { phone: '0812345678', name: 'Somchai' })
+    const sale = completeSale(
+      client.db,
+      [
+        { productId: coke.id, productName: coke.name, unitPriceCents: coke.priceCents, quantity: 1 }
+      ],
+      'CASH',
+      0,
+      member.id
+    )
+
+    expect(getSaleWithItems(client.db, sale.id)).toMatchObject({
+      totalCents: 1900,
+      memberId: member.id,
+      memberDiscountCents: 100,
+      memberName: 'Somchai',
+      memberPhone: '0812345678'
+    })
   })
 
   it('returns undefined for a sale id that does not exist', () => {
@@ -202,6 +297,39 @@ describe('voidSale', () => {
   afterEach(() => {
     client.sqlite.close()
     if (fs.existsSync(dbFile)) fs.rmSync(dbFile)
+  })
+
+  it('keeps the member and member discount recorded on a voided sale', () => {
+    const water = createProduct(client.db, {
+      barcode: '222',
+      name: 'Water',
+      priceCents: 1000,
+      stock: 5
+    })
+    const member = createMember(client.db, { phone: '0812345678', name: 'Somchai' })
+    const sale = completeSale(
+      client.db,
+      [
+        {
+          productId: water.id,
+          productName: water.name,
+          unitPriceCents: water.priceCents,
+          quantity: 1
+        }
+      ],
+      'CASH',
+      0,
+      member.id
+    )
+
+    const voided = voidSale(client.db, sale.id, 'Wrong item')
+
+    expect(voided).toMatchObject({ status: 'VOID', memberId: member.id, memberDiscountCents: 50 })
+    expect(getSaleWithItems(client.db, sale.id)).toMatchObject({
+      status: 'VOID',
+      memberDiscountCents: 50,
+      memberName: 'Somchai'
+    })
   })
 
   it('voids a completed sale: sets status, records the reason, and returns stock', () => {
@@ -341,5 +469,71 @@ describe('voidSale', () => {
         .all()
         .filter((txn) => txn.type === 'VOID')
     ).toHaveLength(0)
+  })
+})
+
+describe('getBillNumbers', () => {
+  let dbFile: string
+  let client: DbClient
+
+  beforeEach(() => {
+    dbFile = path.join(
+      os.tmpdir(),
+      `pos-sales-history-repo-bills-${Date.now()}-${Math.random()}.db`
+    )
+    client = createDbClient(dbFile, path.resolve(__dirname, '../../../../drizzle'))
+  })
+
+  afterEach(() => {
+    client.sqlite.close()
+    if (fs.existsSync(dbFile)) fs.rmSync(dbFile)
+  })
+
+  function insertSale(id: string, createdAt: string): void {
+    client.db
+      .insert(sales)
+      .values({
+        id,
+        totalCents: 100,
+        status: 'COMPLETED',
+        paymentMethod: 'CASH',
+        discountCents: 0,
+        createdAt
+      })
+      .run()
+  }
+
+  it('numbers sales exactly like listSales, including sales that share a createdAt', () => {
+    // Ids are deliberately not in insertion order, and four sales tie on createdAt, so any
+    // difference in tie-breaking between the two rankings shows up here.
+    const tied = '2026-03-01T10:00:00.000Z'
+    insertSale('c', tied)
+    insertSale('a', tied)
+    insertSale('late', '2026-03-02T10:00:00.000Z')
+    insertSale('b', tied)
+    insertSale('early', '2026-02-28T10:00:00.000Z')
+    insertSale('d', tied)
+    const expected = new Map(listSales(client.db).map((sale) => [sale.id, sale.billNumber]))
+
+    const actual = getBillNumbers(client.db, new Set(expected.keys()))
+
+    expect(actual).toEqual(expected)
+    expect(['early', 'a', 'b', 'c', 'd', 'late'].map((id) => actual.get(id))).toEqual([
+      1, 2, 3, 4, 5, 6
+    ])
+  })
+
+  it('returns only the requested sales, ignoring unknown ids', () => {
+    insertSale('a', '2026-03-01T10:00:00.000Z')
+    insertSale('b', '2026-03-02T10:00:00.000Z')
+
+    expect(getBillNumbers(client.db, new Set(['b', 'missing']))).toEqual(new Map([['b', 2]]))
+  })
+
+  it('does not query when no sale ids are requested', () => {
+    const selectSpy = vi.spyOn(client.db, 'select')
+
+    expect(getBillNumbers(client.db, new Set())).toEqual(new Map())
+    expect(selectSpy).not.toHaveBeenCalled()
   })
 })

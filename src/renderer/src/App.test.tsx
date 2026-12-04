@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
 
@@ -29,8 +29,56 @@ describe('App', () => {
       salesHistory: {
         list: vi.fn().mockResolvedValue([]),
         detail: vi.fn()
+      },
+      members: {
+        list: vi.fn().mockResolvedValue([])
+      },
+      backup: {
+        getStatus: vi.fn().mockResolvedValue({
+          folder: 'D:\\Backups',
+          isDefaultFolder: false,
+          lastOutcome: null
+        }),
+        chooseFolder: vi.fn(),
+        list: vi
+          .fn()
+          .mockResolvedValue([
+            { name: 'pos-1.db', createdAt: '2026-12-01T10:00:00.000Z', sizeBytes: 2048 }
+          ]),
+        // Never settles, like a successful restore (the app exits instead).
+        restore: vi.fn(() => new Promise<void>(() => {}))
       }
     } as unknown as Window['api']
+  })
+
+  it('switches to the Backup screen when its tab is clicked', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(screen.getByRole('button', { name: 'Backup' }))
+
+    expect(await screen.findByText('D:\\Backups')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Backup' })).toBeInTheDocument()
+  })
+
+  it('while a restore is running, the keyboard cannot reach the nav tabs behind the modal', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: 'Backup' }))
+    await user.click(await screen.findByRole('button', { name: /^Restore backup from/ }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore' }))
+    await screen.findByText('Restoring… the app will restart')
+
+    for (let i = 0; i < 10; i++) {
+      await user.tab()
+    }
+    await user.keyboard('{Enter}')
+
+    expect(
+      screen.getAllByRole('button', { name: /^(POS|Products|Dashboard|Sales History)$/ })
+    ).not.toContain(document.activeElement)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Barcode')).not.toBeInTheDocument()
   })
 
   it('shows the POS screen by default', () => {
@@ -65,6 +113,16 @@ describe('App', () => {
     await user.click(screen.getByRole('button', { name: 'Sales History' }))
 
     await waitFor(() => expect(screen.getByText('No sales yet')).toBeInTheDocument())
+  })
+
+  it('switches to the Members screen when its tab is clicked', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(screen.getByRole('button', { name: 'Members' }))
+
+    await waitFor(() => expect(screen.getByText('No members yet')).toBeInTheDocument())
+    expect(window.api.members.list).toHaveBeenCalled()
   })
 
   it('re-fetches dashboard data each time the tab is re-entered', async () => {

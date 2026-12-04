@@ -3,8 +3,10 @@ import ProductsPage from './features/products/ProductsPage'
 import PosPage from './features/cart/PosPage'
 import DashboardPage from './features/dashboard/DashboardPage'
 import SalesHistoryPage from './features/sales-history/SalesHistoryPage'
+import BackupPage from './features/backup/BackupPage'
+import MembersPage from './features/members/MembersPage'
 
-type Tab = 'pos' | 'products' | 'dashboard' | 'salesHistory'
+type Tab = 'pos' | 'products' | 'dashboard' | 'salesHistory' | 'members' | 'backup'
 
 function App(): React.JSX.Element {
   const [tab, setTab] = useState<Tab>('pos')
@@ -40,12 +42,28 @@ function App(): React.JSX.Element {
         >
           Sales History
         </button>
+        <button
+          type="button"
+          className={`nav-tab ${tab === 'members' ? 'is-active' : ''}`}
+          onClick={() => setTab('members')}
+        >
+          Members
+        </button>
+        <button
+          type="button"
+          className={`nav-tab ${tab === 'backup' ? 'is-active' : ''}`}
+          onClick={() => setTab('backup')}
+        >
+          Backup
+        </button>
       </nav>
       <div className="app-content">
         {tab === 'pos' && <PosPage />}
         {tab === 'products' && <ProductsPage />}
         {tab === 'dashboard' && <DashboardPage />}
         {tab === 'salesHistory' && <SalesHistoryPage />}
+        {tab === 'members' && <MembersPage />}
+        {tab === 'backup' && <BackupPage />}
       </div>
     </div>
   )

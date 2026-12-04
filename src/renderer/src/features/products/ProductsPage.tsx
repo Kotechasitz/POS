@@ -4,6 +4,7 @@ import ProductList from './ProductList'
 import ProductForm from './ProductForm'
 import { useCategories } from '../categories/useCategories'
 import CategoryManager from '../categories/CategoryManager'
+import StockHistoryModal from './StockHistoryModal'
 import type {
   CreateProductInput,
   ProductRecord,
@@ -40,6 +41,7 @@ function ProductsPage(): React.JSX.Element {
   const [showForm, setShowForm] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const [historyProduct, setHistoryProduct] = useState<ProductRecord | null>(null)
 
   // If the category currently selected in the filter gets deleted (from the
   // Category Manager modal, which shares this same categories list), treat
@@ -157,6 +159,7 @@ function ProductsPage(): React.JSX.Element {
           <ProductList
             products={filteredProducts}
             onEdit={handleEdit}
+            onShowHistory={setHistoryProduct}
             categories={categories}
             query={query}
             categoryFilterActive={categoryFilterActive}
@@ -185,6 +188,14 @@ function ProductsPage(): React.JSX.Element {
           onUpdate={updateCategory}
           onDelete={deleteCategory}
           onClose={() => setShowCategoryManager(false)}
+        />
+      )}
+
+      {historyProduct && (
+        <StockHistoryModal
+          key={historyProduct.id}
+          product={historyProduct}
+          onClose={() => setHistoryProduct(null)}
         />
       )}
     </div>

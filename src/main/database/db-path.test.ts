@@ -7,7 +7,13 @@ vi.mock('electron', () => ({
   app: { getPath: vi.fn(() => 'C:\\fake\\userData') }
 }))
 
-import { getDbPath, getMigrationsPath, getProductImagesPath } from './db-path'
+import {
+  getBackupSettingsPath,
+  getDbPath,
+  getDefaultBackupFolder,
+  getMigrationsPath,
+  getProductImagesPath
+} from './db-path'
 
 describe('getDbPath', () => {
   afterEach(() => {
@@ -58,5 +64,23 @@ describe('getProductImagesPath', () => {
   it("resolves under Electron's userData directory in production", () => {
     isMock.dev = false
     expect(getProductImagesPath()).toBe(path.join('C:\\fake\\userData', 'product-images'))
+  })
+})
+
+describe('getDefaultBackupFolder and getBackupSettingsPath', () => {
+  afterEach(() => {
+    isMock.dev = true
+  })
+
+  it('stay project-local in dev mode so a dev run never shares settings with the installed app', () => {
+    isMock.dev = true
+    expect(getDefaultBackupFolder()).toBe(path.resolve(process.cwd(), 'dev-backups'))
+    expect(getBackupSettingsPath()).toBe(path.resolve(process.cwd(), 'dev-backup-settings.json'))
+  })
+
+  it("resolve under Electron's userData directory in production", () => {
+    isMock.dev = false
+    expect(getDefaultBackupFolder()).toBe(path.join('C:\\fake\\userData', 'backups'))
+    expect(getBackupSettingsPath()).toBe(path.join('C:\\fake\\userData', 'backup-settings.json'))
   })
 })

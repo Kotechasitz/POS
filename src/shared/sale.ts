@@ -39,8 +39,13 @@ export interface SaleRecord {
   status: SaleStatus
   paymentMethod: PaymentMethod
   discountCents: number
+  memberId: string | null
+  memberDiscountCents: number
   createdAt: string
   items: SaleItemRecord[]
+  // Detail only (getSaleWithItems): null when the sale has no member.
+  memberName?: string | null
+  memberPhone?: string | null
   voidReason?: string
   voidedAt?: string
 }

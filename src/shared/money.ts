@@ -30,6 +30,17 @@ export class Money {
     return Money.fromCents(cents)
   }
 
+  // Accepts 0 < x <= 100 with at most 2 decimals, so the percent is a whole number of
+  // basis points (percentOf relies on that). Anything else is null.
+  static parsePercent(input: string): number | null {
+    const trimmed = input.trim()
+    if (!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(trimmed)) {
+      return null
+    }
+    const percent = Number(trimmed)
+    return percent > 0 && percent <= 100 ? percent : null
+  }
+
   get cents(): number {
     return this._cents
   }
@@ -51,6 +62,21 @@ export class Money {
       throw new Error(`Quantity must be a non-negative integer, got ${quantity}`)
     }
     return Money.fromCents(this._cents * quantity)
+  }
+
+  // N% of this amount, rounded half up to a whole satang. Integer basis-point math keeps an
+  // exact half satang (e.g. 10% of ฿0.05) from being rounded down by float error.
+  percentOf(percent: number): Money {
+    const basisPoints = Math.round(percent * 100)
+    if (
+      !Number.isFinite(percent) ||
+      percent < 0 ||
+      percent > 100 ||
+      Math.abs(percent * 100 - basisPoints) > 1e-6
+    ) {
+      throw new Error(`Percent must be between 0 and 100 with at most 2 decimals, got ${percent}`)
+    }
+    return Money.fromCents(Math.floor((this._cents * basisPoints + 5000) / 10000))
   }
 
   format(): string {

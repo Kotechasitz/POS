@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { useCartStore } from './cartStore'
 
 export interface UseBarcodeScanResult {
@@ -16,10 +16,6 @@ export function useBarcodeScan(): UseBarcodeScanResult {
   const [error, setError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const addScannedProduct = useCartStore((state) => state.addScannedProduct)
-
-  useEffect(() => {
-    inputRef.current?.focus()
-  }, [])
 
   const scan = useCallback(
     async (rawBarcode: string) => {

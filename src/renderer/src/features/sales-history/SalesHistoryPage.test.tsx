@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import SalesHistoryPage from './SalesHistoryPage'
 import type { SaleListItem } from '../../../../shared/salesHistory'
@@ -10,6 +10,10 @@ const list: SaleListItem[] = [
     id: 'sale-1',
     billNumber: 1,
     totalCents: 4000,
+    discountCents: 0,
+    memberDiscountCents: 0,
+    memberName: null,
+    memberPhone: null,
     createdAt: '2026-09-03T10:00:00.000Z',
     itemCount: 2,
     status: 'COMPLETED',
@@ -21,6 +25,10 @@ const voidedList: SaleListItem = {
   id: 'sale-2',
   billNumber: 2,
   totalCents: 1000,
+  discountCents: 0,
+  memberDiscountCents: 0,
+  memberName: null,
+  memberPhone: null,
   createdAt: '2026-09-04T09:00:00.000Z',
   itemCount: 1,
   status: 'VOID',
@@ -33,6 +41,8 @@ const detail: SaleRecord = {
   status: 'COMPLETED',
   paymentMethod: 'CASH',
   discountCents: 0,
+  memberId: null,
+  memberDiscountCents: 0,
   createdAt: '2026-09-03T10:00:00.000Z',
   items: [
     {
@@ -188,6 +198,10 @@ describe('SalesHistoryPage', () => {
       id: 'sale-3',
       billNumber: 3,
       totalCents: 500,
+      discountCents: 0,
+      memberDiscountCents: 0,
+      memberName: null,
+      memberPhone: null,
       createdAt: localSept5.toISOString(),
       itemCount: 1,
       status: 'COMPLETED',
@@ -221,6 +235,10 @@ describe('SalesHistoryPage', () => {
       id: 'sale-4',
       billNumber: 4,
       totalCents: 700,
+      discountCents: 0,
+      memberDiscountCents: 0,
+      memberName: null,
+      memberPhone: null,
       createdAt: localSept5.toISOString(),
       itemCount: 1,
       status: 'COMPLETED',
@@ -326,6 +344,79 @@ describe('SalesHistoryPage', () => {
 
     await waitFor(() =>
       expect(window.api.salesHistory.exportCsv).toHaveBeenCalledWith([voidedList])
+    )
+  })
+
+  it('shows a Discount column: the amount for a discounted sale, a dash when there is none', async () => {
+    const discounted: SaleListItem = { ...voidedList, status: 'COMPLETED', discountCents: 250 }
+    ;(window.api.salesHistory.list as ReturnType<typeof vi.fn>).mockResolvedValue([
+      list[0],
+      discounted
+    ])
+    render(<SalesHistoryPage />)
+    await waitFor(() => expect(screen.getByText('#2')).toBeInTheDocument())
+
+    const headers = screen.getAllByRole('columnheader').map((th) => th.textContent)
+    expect(headers.indexOf('Discount')).toBe(headers.indexOf('Total') + 1)
+    const discountIndex = headers.indexOf('Discount')
+    const [firstRow, secondRow] = screen.getAllByRole('row').slice(1)
+    expect(within(firstRow).getAllByRole('cell')[discountIndex]).toHaveTextContent('—')
+    expect(within(secondRow).getAllByRole('cell')[discountIndex]).toHaveTextContent('−฿2.50')
+  })
+
+  it('shows a Member column (name and phone, or a dash) and sums manual and member discount', async () => {
+    const memberSale: SaleListItem = {
+      ...voidedList,
+      status: 'COMPLETED',
+      discountCents: 250,
+      memberDiscountCents: 125,
+      memberName: 'Somchai',
+      memberPhone: '0812345678'
+    }
+    const memberOnly: SaleListItem = {
+      ...memberSale,
+      id: 'sale-3',
+      billNumber: 3,
+      discountCents: 0,
+      memberDiscountCents: 50
+    }
+    ;(window.api.salesHistory.list as ReturnType<typeof vi.fn>).mockResolvedValue([
+      list[0],
+      memberSale,
+      memberOnly
+    ])
+    render(<SalesHistoryPage />)
+    await waitFor(() => expect(screen.getByText('#3')).toBeInTheDocument())
+
+    const headers = screen.getAllByRole('columnheader').map((th) => th.textContent)
+    const memberIndex = headers.indexOf('Member')
+    const discountIndex = headers.indexOf('Discount')
+    expect(memberIndex).toBeGreaterThan(-1)
+    const [plainRow, memberRow, memberOnlyRow] = screen.getAllByRole('row').slice(1)
+    expect(within(plainRow).getAllByRole('cell')[memberIndex]).toHaveTextContent('—')
+    expect(within(memberRow).getAllByRole('cell')[memberIndex]).toHaveTextContent(
+      'Somchai (0812345678)'
+    )
+    expect(within(memberRow).getAllByRole('cell')[discountIndex]).toHaveTextContent('−฿3.75')
+    expect(within(memberOnlyRow).getAllByRole('cell')[discountIndex]).toHaveTextContent('−฿0.50')
+  })
+
+  it('passes each sale’s discountCents through to the CSV export', async () => {
+    const user = userEvent.setup()
+    const discounted: SaleListItem = { ...list[0], discountCents: 500 }
+    ;(window.api.salesHistory.list as ReturnType<typeof vi.fn>).mockResolvedValue([discounted])
+    ;(window.api.salesHistory.exportCsv as ReturnType<typeof vi.fn>).mockResolvedValue({
+      canceled: false
+    })
+    render(<SalesHistoryPage />)
+    await waitFor(() => expect(screen.getByText('#1')).toBeInTheDocument())
+
+    await user.click(screen.getByRole('button', { name: 'Export' }))
+
+    await waitFor(() =>
+      expect(window.api.salesHistory.exportCsv).toHaveBeenCalledWith([
+        expect.objectContaining({ id: 'sale-1', discountCents: 500 })
+      ])
     )
   })
 
