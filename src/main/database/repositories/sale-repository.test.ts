@@ -709,4 +709,113 @@ describe('completeSale', () => {
       }
     })
   })
+
+  describe('bill numbers', () => {
+    function waterLine(): SaleLineInput {
+      const water = createProduct(client.db, {
+        barcode: `w-${Math.random()}`,
+        name: 'Water',
+        priceCents: 1000,
+        stock: 5
+      })
+      return {
+        productId: water.id,
+        productName: water.name,
+        unitPriceCents: water.priceCents,
+        quantity: 1
+      }
+    }
+
+    function storedBillNumber(saleId: string): number | null | undefined {
+      return client.db.select().from(sales).where(eq(sales.id, saleId)).get()?.billNumber
+    }
+
+    it('numbers consecutive sales 1, 2 and stores the number on the sale row', () => {
+      const first = completeSale(client.db, [waterLine()], 'CASH')
+      const second = completeSale(client.db, [waterLine()], 'QR')
+
+      expect(first.billNumber).toBe(1)
+      expect(second.billNumber).toBe(2)
+      expect(storedBillNumber(first.id)).toBe(1)
+      expect(storedBillNumber(second.id)).toBe(2)
+    })
+
+    it('does not use up a number on a sale that fails', () => {
+      const first = completeSale(client.db, [waterLine()], 'CASH')
+      expect(() => completeSale(client.db, [{ ...waterLine(), quantity: 99 }], 'CASH')).toThrow(
+        InsufficientStockError
+      )
+
+      const next = completeSale(client.db, [waterLine()], 'CASH')
+
+      expect(first.billNumber).toBe(1)
+      expect(next.billNumber).toBe(2)
+    })
+
+    it('numbers sales made before the column existed in the order Sales History showed them', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pos-sale-bill-legacy-'))
+      const migrations = path.resolve(__dirname, '../../../../drizzle')
+      const legacyMigrations = path.join(dir, 'drizzle-before')
+      fs.cpSync(migrations, legacyMigrations, { recursive: true })
+      const journalPath = path.join(legacyMigrations, 'meta', '_journal.json')
+      const journal = JSON.parse(fs.readFileSync(journalPath, 'utf-8')) as {
+        entries: { idx: number }[]
+      }
+      journal.entries = journal.entries.filter((entry) => entry.idx <= 8)
+      fs.writeFileSync(journalPath, JSON.stringify(journal))
+      const legacyFile = path.join(dir, 'legacy.db')
+
+      let legacy = createDbClient(legacyFile, legacyMigrations)
+      try {
+        // Inserted out of order, with ids out of order and four sales sharing one createdAt.
+        const tied = '2026-03-01T10:00:00.000Z'
+        const insert = legacy.sqlite.prepare(
+          'INSERT INTO sales (id, total_cents, created_at) VALUES (?, 100, ?)'
+        )
+        insert.run('c', tied)
+        insert.run('a', tied)
+        insert.run('late', '2026-03-02T10:00:00.000Z')
+        insert.run('b', tied)
+        insert.run('early', '2026-02-28T10:00:00.000Z')
+        insert.run('d', tied)
+        legacy.sqlite.close()
+
+        legacy = createDbClient(legacyFile, migrations)
+
+        const numbers = new Map(
+          legacy.db
+            .select({ id: sales.id, billNumber: sales.billNumber })
+            .from(sales)
+            .all()
+            .map((row) => [row.id, row.billNumber])
+        )
+        expect(['early', 'a', 'b', 'c', 'd', 'late'].map((id) => numbers.get(id))).toEqual([
+          1, 2, 3, 4, 5, 6
+        ])
+
+        const product = createProduct(legacy.db, {
+          barcode: '999',
+          name: 'Water',
+          priceCents: 1000,
+          stock: 5
+        })
+        const next = completeSale(
+          legacy.db,
+          [
+            {
+              productId: product.id,
+              productName: product.name,
+              unitPriceCents: product.priceCents,
+              quantity: 1
+            }
+          ],
+          'CASH'
+        )
+        expect(next.billNumber).toBe(7)
+      } finally {
+        legacy.sqlite.close()
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    })
+  })
 })

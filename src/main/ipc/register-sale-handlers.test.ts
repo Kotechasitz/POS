@@ -61,9 +61,11 @@ describe('registerSaleHandlers', () => {
       quantity: 2
     }
     const sale = completeHandler({}, [line], 'CASH', 0) as SaleRecord
+    const next = completeHandler({}, [line], 'CASH', 0) as SaleRecord
 
     expect(sale.totalCents).toBe(2000)
     expect(sale.items).toHaveLength(1)
+    expect([sale.billNumber, next.billNumber]).toEqual([1, 2])
   })
 
   it('sales:complete propagates an error for an insufficient-stock line', () => {

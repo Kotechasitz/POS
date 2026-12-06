@@ -35,6 +35,7 @@ export type SaleStatus = (typeof SALE_STATUSES)[number]
 
 export interface SaleRecord {
   id: string
+  billNumber: number
   totalCents: number
   status: SaleStatus
   paymentMethod: PaymentMethod

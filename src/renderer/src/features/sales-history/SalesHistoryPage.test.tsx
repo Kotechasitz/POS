@@ -37,6 +37,7 @@ const voidedList: SaleListItem = {
 
 const detail: SaleRecord = {
   id: 'sale-1',
+  billNumber: 1,
   totalCents: 4000,
   status: 'COMPLETED',
   paymentMethod: 'CASH',

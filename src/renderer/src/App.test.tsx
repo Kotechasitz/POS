@@ -50,8 +50,37 @@ describe('App', () => {
           ]),
         // Never settles, like a successful restore (the app exits instead).
         restore: vi.fn(() => new Promise<void>(() => {}))
+      },
+      receipt: {
+        getSettings: vi.fn().mockResolvedValue({
+          settings: {
+            shopName: 'Happy Paws',
+            address: '1 Main Road',
+            phone: '',
+            taxId: '',
+            footer: '',
+            paperWidthMm: 80,
+            printerName: null,
+            logoFilename: null
+          },
+          logoDataUri: null
+        }),
+        listPrinters: vi.fn().mockResolvedValue([])
       }
     } as unknown as Window['api']
+  })
+
+  it('the last tab is Receipt, and it opens the Receipt Settings screen', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    const tabs = within(screen.getByRole('navigation')).getAllByRole('button')
+
+    expect(tabs[tabs.length - 1]).toHaveTextContent('Receipt')
+
+    await user.click(screen.getByRole('button', { name: 'Receipt' }))
+
+    expect(screen.getByRole('heading', { name: 'Receipt Settings' })).toBeInTheDocument()
+    expect(await screen.findByLabelText('Shop name')).toHaveValue('Happy Paws')
   })
 
   it('switches to the Backup screen when its tab is clicked', async () => {
@@ -78,7 +107,7 @@ describe('App', () => {
     await user.keyboard('{Enter}')
 
     expect(
-      screen.getAllByRole('button', { name: /^(POS|Products|Dashboard|Sales History)$/ })
+      screen.getAllByRole('button', { name: /^(POS|Products|Dashboard|Sales History|Receipt)$/ })
     ).not.toContain(document.activeElement)
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     expect(screen.queryByLabelText('Barcode')).not.toBeInTheDocument()

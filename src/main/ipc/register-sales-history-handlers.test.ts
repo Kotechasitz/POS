@@ -246,6 +246,50 @@ describe('registerSalesHistoryHandlers', () => {
     fs.rmSync(tmpPath)
   })
 
+  it('salesHistory:exportCsv writes the stored bill numbers even when the clock went back between sales', async () => {
+    const water = createProduct(client.db, {
+      barcode: '222',
+      name: 'Water',
+      priceCents: 1000,
+      stock: 5
+    })
+    const line = {
+      productId: water.id,
+      productName: water.name,
+      unitPriceCents: water.priceCents,
+      quantity: 1
+    }
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-01-02T00:00:00.000Z'))
+      const first = completeSale(client.db, [line], 'CASH')
+      vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'))
+      const second = completeSale(client.db, [line], 'QR')
+      const tmpPath = path.join(os.tmpdir(), `pos-export-${Math.random()}-clock.csv`)
+      ;(dialog.showSaveDialog as ReturnType<typeof vi.fn>).mockResolvedValue({
+        canceled: false,
+        filePath: tmpPath
+      })
+
+      await handlers.get('salesHistory:exportCsv')!({}, [{ id: first.id }, { id: second.id }])
+
+      const billCells = fs
+        .readFileSync(tmpPath, 'utf-8')
+        .replace('﻿', '')
+        .split(/\r?\n/)
+        .slice(1)
+        .filter((row) => row.length > 0)
+        .map((row) => [row.split(',')[0], row.split(',')[3]])
+      expect(billCells).toEqual([
+        ['#1', 'CASH'],
+        ['#2', 'QR']
+      ])
+      fs.rmSync(tmpPath)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('salesHistory:exportCsv rejects a payload that is not a list, without opening the save dialog', async () => {
     const showSaveDialog = dialog.showSaveDialog as ReturnType<typeof vi.fn>
     showSaveDialog.mockClear()

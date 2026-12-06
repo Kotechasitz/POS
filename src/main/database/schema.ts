@@ -63,6 +63,8 @@ export const sales = sqliteTable(
     memberDiscountCents: integer('member_discount_cents').notNull().default(0),
     // Cash sales only; null for QR/Card and for sales made before this column existed.
     cashReceivedCents: integer('cash_received_cents'),
+    // Nullable because a constant default would break the UNIQUE index; migration 0009 numbers old rows.
+    billNumber: integer('bill_number').unique(),
     createdAt: text('created_at').notNull()
   },
   (table) => ({
@@ -111,6 +113,20 @@ export const heldCarts = sqliteTable('held_carts', {
   discountInput: text('discount_input').notNull(),
   itemsJson: text('items_json').notNull(),
   heldAt: text('held_at').notNull()
+})
+
+// A single row (id = 1); no row yet means the shop hasn't set up its receipt.
+export const receiptSettings = sqliteTable('receipt_settings', {
+  id: integer('id').primaryKey(),
+  shopName: text('shop_name').notNull(),
+  address: text('address').notNull(),
+  phone: text('phone').notNull(),
+  taxId: text('tax_id').notNull(),
+  footer: text('footer').notNull(),
+  paperWidthMm: integer('paper_width_mm').notNull(),
+  printerName: text('printer_name'),
+  logoFilename: text('logo_filename'),
+  updatedAt: text('updated_at').notNull()
 })
 
 export const saleVoids = sqliteTable('sale_voids', {

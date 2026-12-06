@@ -32,12 +32,40 @@ describe('listSales', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     client.sqlite.close()
     if (fs.existsSync(dbFile)) fs.rmSync(dbFile)
   })
 
   it('returns an empty array when there are no sales', () => {
     expect(listSales(client.db)).toEqual([])
+  })
+
+  it('shows the stored bill number even when the clock went back between sales', () => {
+    const coke = createProduct(client.db, {
+      barcode: '111',
+      name: 'Coke',
+      priceCents: 2000,
+      stock: 50
+    })
+    const line = {
+      productId: coke.id,
+      productName: coke.name,
+      unitPriceCents: coke.priceCents,
+      quantity: 1
+    }
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-01-02T00:00:00.000Z'))
+    const first = completeSale(client.db, [line], 'CASH')
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'))
+    const second = completeSale(client.db, [line], 'CASH')
+
+    expect([first.billNumber, second.billNumber]).toEqual([1, 2])
+    // Display order is still newest createdAt first.
+    expect(listSales(client.db).map((row) => [row.id, row.billNumber])).toEqual([
+      [first.id, 1],
+      [second.id, 2]
+    ])
   })
 
   it('assigns sequential bill numbers in creation order and lists newest first', () => {
@@ -206,6 +234,7 @@ describe('getSaleWithItems', () => {
     expect(detail?.paymentMethod).toBe('CASH')
     expect(detail?.discountCents).toBe(0)
     expect(detail).toMatchObject({
+      billNumber: 1,
       memberId: null,
       memberDiscountCents: 0,
       memberName: null,
@@ -350,6 +379,35 @@ describe('voidSale', () => {
       memberDiscountCents: 50,
       memberName: 'Somchai'
     })
+  })
+
+  it('keeps the bill number of a voided sale', () => {
+    const water = createProduct(client.db, {
+      barcode: '222',
+      name: 'Water',
+      priceCents: 1000,
+      stock: 5
+    })
+    const line = {
+      productId: water.id,
+      productName: water.name,
+      unitPriceCents: water.priceCents,
+      quantity: 1
+    }
+    const first = completeSale(client.db, [line], 'CASH')
+    const second = completeSale(client.db, [line], 'CASH')
+
+    const voided = voidSale(client.db, first.id, 'Wrong item')
+
+    expect(voided.billNumber).toBe(1)
+    expect(getSaleWithItems(client.db, first.id)?.billNumber).toBe(1)
+    const listed = new Map(listSales(client.db).map((row) => [row.id, row.billNumber]))
+    expect(listed).toEqual(
+      new Map([
+        [first.id, 1],
+        [second.id, 2]
+      ])
+    )
   })
 
   it('voids a completed sale: sets status, records the reason, and returns stock', () => {
@@ -509,7 +567,7 @@ describe('getBillNumbers', () => {
     if (fs.existsSync(dbFile)) fs.rmSync(dbFile)
   })
 
-  function insertSale(id: string, createdAt: string): void {
+  function insertSale(id: string, createdAt: string, billNumber: number): void {
     client.db
       .insert(sales)
       .values({
@@ -518,34 +576,33 @@ describe('getBillNumbers', () => {
         status: 'COMPLETED',
         paymentMethod: 'CASH',
         discountCents: 0,
+        billNumber,
         createdAt
       })
       .run()
   }
 
-  it('numbers sales exactly like listSales, including sales that share a createdAt', () => {
-    // Ids are deliberately not in insertion order, and four sales tie on createdAt, so any
-    // difference in tie-breaking between the two rankings shows up here.
-    const tied = '2026-03-01T10:00:00.000Z'
-    insertSale('c', tied)
-    insertSale('a', tied)
-    insertSale('late', '2026-03-02T10:00:00.000Z')
-    insertSale('b', tied)
-    insertSale('early', '2026-02-28T10:00:00.000Z')
-    insertSale('d', tied)
+  it('returns the stored bill numbers, matching listSales, even when they disagree with createdAt order', () => {
+    insertSale('a', '2026-03-02T10:00:00.000Z', 1)
+    insertSale('b', '2026-03-01T10:00:00.000Z', 2)
+    insertSale('c', '2026-03-01T10:00:00.000Z', 3)
     const expected = new Map(listSales(client.db).map((sale) => [sale.id, sale.billNumber]))
 
-    const actual = getBillNumbers(client.db, new Set(expected.keys()))
+    const actual = getBillNumbers(client.db, new Set(['a', 'b', 'c']))
 
+    expect(actual).toEqual(
+      new Map([
+        ['a', 1],
+        ['b', 2],
+        ['c', 3]
+      ])
+    )
     expect(actual).toEqual(expected)
-    expect(['early', 'a', 'b', 'c', 'd', 'late'].map((id) => actual.get(id))).toEqual([
-      1, 2, 3, 4, 5, 6
-    ])
   })
 
   it('returns only the requested sales, ignoring unknown ids', () => {
-    insertSale('a', '2026-03-01T10:00:00.000Z')
-    insertSale('b', '2026-03-02T10:00:00.000Z')
+    insertSale('a', '2026-03-01T10:00:00.000Z', 1)
+    insertSale('b', '2026-03-02T10:00:00.000Z', 2)
 
     expect(getBillNumbers(client.db, new Set(['b', 'missing']))).toEqual(new Map([['b', 2]]))
   })
@@ -555,5 +612,22 @@ describe('getBillNumbers', () => {
 
     expect(getBillNumbers(client.db, new Set())).toEqual(new Map())
     expect(selectSpy).not.toHaveBeenCalled()
+  })
+
+  it('handles more ids than SQLite allows in one statement', () => {
+    client.db.transaction(() => {
+      for (let n = 1; n <= 1200; n++) {
+        insertSale(`sale-${n}`, '2026-03-01T10:00:00.000Z', n)
+      }
+    })
+    const unknownIds = Array.from({ length: 32000 }, (_, n) => `missing-${n}`)
+    const realIds = Array.from({ length: 1200 }, (_, n) => `sale-${n + 1}`)
+
+    const actual = getBillNumbers(client.db, new Set([...unknownIds, ...realIds]))
+
+    expect(actual.size).toBe(1200)
+    expect(actual.get('sale-1')).toBe(1)
+    expect(actual.get('sale-501')).toBe(501)
+    expect(actual.get('sale-1200')).toBe(1200)
   })
 })

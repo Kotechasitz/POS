@@ -27,6 +27,7 @@ describe('useCompleteSale', () => {
     useCartStore.setState({ items: [coke] })
     const sale: SaleRecord = {
       id: 'sale-1',
+      billNumber: 1,
       totalCents: 4000,
       status: 'COMPLETED',
       paymentMethod: 'CASH',
@@ -72,6 +73,7 @@ describe('useCompleteSale', () => {
     useCartStore.setState({ items: [coke] })
     const sale: SaleRecord = {
       id: 'sale-1',
+      billNumber: 1,
       totalCents: 3500,
       status: 'COMPLETED',
       paymentMethod: 'CASH',
@@ -103,6 +105,7 @@ describe('useCompleteSale', () => {
     useCartStore.setState({ items: [coke] })
     const sale: SaleRecord = {
       id: 'sale-1',
+      billNumber: 1,
       totalCents: 3800,
       status: 'COMPLETED',
       paymentMethod: 'QR',
@@ -134,6 +137,7 @@ describe('useCompleteSale', () => {
     useCartStore.setState({ items: [coke] })
     const sale: SaleRecord = {
       id: 'sale-1',
+      billNumber: 1,
       totalCents: 4000,
       status: 'COMPLETED',
       paymentMethod: 'CASH',
@@ -215,6 +219,7 @@ describe('useCompleteSale', () => {
 
     resolveCall({
       id: 'sale-1',
+      billNumber: 1,
       totalCents: 4000,
       status: 'COMPLETED',
       paymentMethod: 'CASH',

@@ -64,6 +64,20 @@
       "when": 1796441239780,
       "tag": "0008_jittery_sleepwalker",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796552276322,
+      "tag": "0009_demonic_pride",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796553530102,
+      "tag": "0010_funny_purple_man",
+      "breakpoints": true
     }
   ]
 }

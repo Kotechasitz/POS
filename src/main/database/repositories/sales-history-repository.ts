@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { eq, sql } from 'drizzle-orm'
+import { eq, inArray, sql } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { sales, saleItems, saleVoids, products, stockTransactions, members } from '../schema'
 import type { SaleListItem } from '../../../shared/salesHistory'
@@ -7,10 +7,19 @@ import type { SaleRecord, PaymentMethod, SaleStatus } from '../../../shared/sale
 import { SaleValidationError } from './sale-repository'
 import { ProductNotFoundError } from './product-repository'
 
+// Every row has a number after migration 0009, so a missing one is a broken database, not a value to show.
+function requireBillNumber(sale: { id: string; billNumber: number | null }): number {
+  if (sale.billNumber === null) {
+    throw new Error(`Sale "${sale.id}" has no bill number`)
+  }
+  return sale.billNumber
+}
+
 export function listSales(db: BetterSQLite3Database): SaleListItem[] {
   const rows = db
     .select({
       id: sales.id,
+      billNumber: sales.billNumber,
       totalCents: sales.totalCents,
       discountCents: sales.discountCents,
       memberDiscountCents: sales.memberDiscountCents,
@@ -25,24 +34,27 @@ export function listSales(db: BetterSQLite3Database): SaleListItem[] {
     .leftJoin(saleItems, eq(saleItems.saleId, sales.id))
     .leftJoin(members, eq(members.id, sales.memberId))
     .groupBy(sales.id)
-    // id pins the tie order of equal createdAt; getBillNumbers ranks with the same two keys.
+    // id pins the tie order of equal createdAt.
     .orderBy(sales.createdAt, sales.id)
     .all()
 
-  // Number oldest-to-newest (stable, creation-order bill numbers), then
-  // reverse so the returned list itself is newest-first for display.
+  // Reversed so the returned list is newest-first for display.
   return rows
-    .map((row, index) => ({
+    .map((row) => ({
       ...row,
       status: row.status as SaleStatus,
       paymentMethod: row.paymentMethod as PaymentMethod,
-      billNumber: index + 1
+      billNumber: requireBillNumber(row)
     }))
     .reverse()
 }
 
-// Bill numbers for just the given sales, ranked exactly as listSales ranks them but over the
-// sales table alone (no item join or aggregation).
+// Stock history passes every sale a product was ever in, which can pass SQLite's 32766
+// bound-variable limit, so the ids are sent in batches.
+const BILL_NUMBER_LOOKUP_BATCH = 500
+
+// Stored bill numbers for just the given sales, read from the sales table alone (no item join
+// or aggregation).
 export function getBillNumbers(
   db: BetterSQLite3Database,
   saleIds: ReadonlySet<string>
@@ -51,15 +63,18 @@ export function getBillNumbers(
   if (saleIds.size === 0) {
     return billNumbers
   }
-  db.select({ id: sales.id })
-    .from(sales)
-    .orderBy(sales.createdAt, sales.id)
-    .all()
-    .forEach(({ id }, index) => {
-      if (saleIds.has(id)) {
-        billNumbers.set(id, index + 1)
-      }
-    })
+  const ids = [...saleIds]
+  for (let start = 0; start < ids.length; start += BILL_NUMBER_LOOKUP_BATCH) {
+    db.select({ id: sales.id, billNumber: sales.billNumber })
+      .from(sales)
+      .where(inArray(sales.id, ids.slice(start, start + BILL_NUMBER_LOOKUP_BATCH)))
+      .all()
+      .forEach(({ id, billNumber }) => {
+        if (billNumber !== null) {
+          billNumbers.set(id, billNumber)
+        }
+      })
+  }
   return billNumbers
 }
 
@@ -82,6 +97,7 @@ export function getSaleWithItems(
   const voidRecord = db.select().from(saleVoids).where(eq(saleVoids.saleId, saleId)).get()
   return {
     id: sale.id,
+    billNumber: requireBillNumber(sale),
     totalCents: sale.totalCents,
     status: sale.status as SaleStatus,
     paymentMethod: sale.paymentMethod as PaymentMethod,
@@ -167,6 +183,7 @@ export function voidSale(db: BetterSQLite3Database, saleId: string, reason: stri
 
     return {
       id: sale.id,
+      billNumber: requireBillNumber(sale),
       totalCents: sale.totalCents,
       status: 'VOID',
       paymentMethod: sale.paymentMethod as PaymentMethod,

@@ -23,6 +23,7 @@ describe('database schema', () => {
       'held_carts',
       'members',
       'products',
+      'receipt_settings',
       'sale_items',
       'sale_voids',
       'sales',
@@ -54,6 +55,19 @@ describe('database schema', () => {
       .map((row) => (row as { detail: string }).detail)
 
     expect(plan.join(' ')).toContain('USING INDEX sales_member_id_idx')
+    sqlite.close()
+  })
+
+  it('rejects a duplicate bill number', () => {
+    const sqlite = new Database(':memory:')
+    migrate(drizzle(sqlite), { migrationsFolder: './drizzle' })
+    const insert = sqlite.prepare(
+      "INSERT INTO sales (id, total_cents, bill_number, created_at) VALUES (?, 100, ?, '2026-01-01')"
+    )
+    insert.run('s1', 1)
+
+    expect(() => insert.run('s2', 1)).toThrow(/UNIQUE constraint failed: sales.bill_number/)
+
     sqlite.close()
   })
 

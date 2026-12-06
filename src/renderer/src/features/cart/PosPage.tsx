@@ -11,6 +11,7 @@ import { toUserMessage } from '../../lib/ipcError'
 import HoldCartModal from './HoldCartModal'
 import HeldCartsModal from './HeldCartsModal'
 import MemberField from './MemberField'
+import { usePrintReceipt } from '../receipt/usePrintReceipt'
 import { useProducts } from '../products/useProducts'
 import { useCategories } from '../categories/useCategories'
 import { Money } from '../../../../shared/money'
@@ -49,6 +50,18 @@ function PosPage(): React.JSX.Element {
     clearError: clearSaleError
   } = useCompleteSale()
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
+  // The sale the success message is about, and the sale whose original receipt was printed.
+  const [completedSaleId, setCompletedSaleId] = useState<string | null>(null)
+  const [completedBillNumber, setCompletedBillNumber] = useState<number | null>(null)
+  const [printedSaleId, setPrintedSaleId] = useState<string | null>(null)
+  // The bill the last print was for: its error can arrive after the next bill has started.
+  const [printBillNumber, setPrintBillNumber] = useState<number | null>(null)
+  const {
+    printing,
+    error: printError,
+    print: printReceipt,
+    clearError: clearPrintError
+  } = usePrintReceipt()
   const [showPaymentModal, setShowPaymentModal] = useState(false)
   const {
     heldCarts,
@@ -322,10 +335,29 @@ function PosPage(): React.JSX.Element {
           ? ''
           : ` · Change ${Money.fromCents(cashReceivedCents).subtract(saleTotal).format()}`
       setSuccessMessage(`Sale completed — ${saleTotal.format()}${change}`)
+      setCompletedSaleId(sale.id)
+      setCompletedBillNumber(sale.billNumber)
+      clearPrintError()
       setQuantityError(null)
       setHeldCartChanges([])
       resetDiscount()
       resetMember()
+    }
+  }
+
+  // The sale is already saved; printing never touches it, so a failure only shows an error.
+  async function handlePrintReceiptClick(): Promise<void> {
+    if (!completedSaleId) {
+      return
+    }
+    const saleId = completedSaleId
+    // Back to the scan field before the print answers, so a scanner's Enter
+    // lands in the scan field instead of pressing this button again.
+    inputRef.current?.focus()
+    setPrintBillNumber(completedBillNumber)
+    const result = await printReceipt(saleId, printedSaleId === saleId)
+    if (result?.status === 'PRINTED') {
+      setPrintedSaleId(saleId)
     }
   }
 
@@ -466,8 +498,25 @@ function PosPage(): React.JSX.Element {
         )}
 
         {successMessage && (
-          <p role="status" className="alert alert-success">
-            {successMessage}
+          <div className="alert alert-success alert-with-action">
+            <span role="status">{successMessage}</span>
+            {completedSaleId && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => void handlePrintReceiptClick()}
+                disabled={printing}
+              >
+                {printedSaleId === completedSaleId ? 'Print Copy' : 'Print Receipt'}
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Not tied to the success message: the next bill may have started before the print answered. */}
+        {printError && (
+          <p role="alert" className="alert alert-danger">
+            {`Bill #${printBillNumber} — ${printError}`}
           </p>
         )}
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import PosPage from './PosPage'
 import { useCartStore } from './cartStore'
@@ -12,6 +12,7 @@ import type {
 } from '../../../../shared/heldCart'
 import type { ProductRecord } from '../../../../shared/product'
 import type { SaleRecord } from '../../../../shared/sale'
+import type { PrintResult } from '../../../../shared/receipt'
 import type { MemberRecord } from '../../../../shared/member'
 import { Money } from '../../../../shared/money'
 
@@ -227,6 +228,7 @@ describe('PosPage', () => {
     const user = userEvent.setup()
     const sale: SaleRecord = {
       id: 'sale-1',
+      billNumber: 1,
       totalCents: 4000,
       status: 'COMPLETED',
       paymentMethod: 'CASH',
@@ -368,6 +370,7 @@ describe('PosPage', () => {
     const user = userEvent.setup()
     const sale: SaleRecord = {
       id: 'sale-1',
+      billNumber: 1,
       totalCents: 2000,
       status: 'COMPLETED',
       paymentMethod: 'CASH',
@@ -397,6 +400,7 @@ describe('PosPage', () => {
   describe('cash received and change', () => {
     const sale40: SaleRecord = {
       id: 'sale-1',
+      billNumber: 1,
       totalCents: 4000,
       status: 'COMPLETED',
       paymentMethod: 'CASH',
@@ -691,6 +695,7 @@ describe('PosPage', () => {
     const user = userEvent.setup()
     const sale: SaleRecord = {
       id: 'sale-1',
+      billNumber: 1,
       totalCents: 1500,
       status: 'COMPLETED',
       paymentMethod: 'CASH',
@@ -830,6 +835,7 @@ describe('PosPage', () => {
 describe('PosPage held carts', () => {
   const completedSale: SaleRecord = {
     id: 'sale-1',
+    billNumber: 1,
     totalCents: 2000,
     status: 'COMPLETED',
     paymentMethod: 'QR',
@@ -1127,6 +1133,7 @@ describe('PosPage scan focus', () => {
   const byBarcode: Record<string, ProductRecord> = { '222': alpha, '333': charlie }
   const completedSale: SaleRecord = {
     id: 'sale-1',
+    billNumber: 1,
     totalCents: 2000,
     status: 'COMPLETED',
     paymentMethod: 'CASH',
@@ -1538,6 +1545,7 @@ describe('PosPage percent discount', () => {
   const odd: ProductRecord = { ...coke, id: 'o', barcode: '444', name: 'Odd', priceCents: 1999 }
   const completedSale: SaleRecord = {
     id: 'sale-1',
+    billNumber: 1,
     totalCents: 0,
     status: 'COMPLETED',
     paymentMethod: 'CASH',
@@ -1756,6 +1764,7 @@ describe('PosPage member', () => {
   }
   const completedSale: SaleRecord = {
     id: 'sale-1',
+    billNumber: 1,
     totalCents: 9500,
     status: 'COMPLETED',
     paymentMethod: 'CASH',
@@ -2168,5 +2177,287 @@ describe('PosPage member', () => {
 
     expect(screen.getByLabelText('Member phone')).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Find', hidden: true })).toBeDisabled()
+  })
+})
+
+describe('PosPage receipt printing', () => {
+  const kibble: ProductRecord = {
+    ...coke,
+    id: 'k',
+    barcode: '8850999320014',
+    name: 'Kibble'
+  }
+  const soldSale: SaleRecord = {
+    id: 'sale-42',
+    billNumber: 42,
+    totalCents: 2000,
+    status: 'COMPLETED',
+    paymentMethod: 'CASH',
+    discountCents: 0,
+    memberId: null,
+    memberDiscountCents: 0,
+    cashReceivedCents: 2000,
+    createdAt: '2026-12-06T10:00:00.000Z',
+    items: []
+  }
+  let print: ReturnType<typeof vi.fn>
+  let complete: ReturnType<typeof vi.fn>
+  let getByBarcode: ReturnType<typeof vi.fn>
+
+  function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+    let resolve: (value: T) => void = () => {}
+    const promise = new Promise<T>((r) => {
+      resolve = r
+    })
+    return { promise, resolve }
+  }
+
+  beforeEach(() => {
+    useCartStore.setState({ items: [] })
+    print = vi.fn().mockResolvedValue({ status: 'PRINTED' })
+    complete = vi.fn().mockResolvedValue(soldSale)
+    getByBarcode = vi.fn((barcode: string) =>
+      Promise.resolve(barcode === kibble.barcode ? kibble : null)
+    )
+    window.api = {
+      dbHealth: vi.fn(),
+      heldCarts: fakeHeldCarts(),
+      products: {
+        list: vi.fn().mockResolvedValue([kibble]),
+        create: vi.fn(),
+        update: vi.fn(),
+        getByBarcode
+      },
+      categories: {
+        list: vi.fn().mockResolvedValue([]),
+        create: vi.fn(),
+        update: vi.fn(),
+        delete: vi.fn()
+      },
+      sales: { complete },
+      receipt: { print }
+    } as unknown as Window['api']
+  })
+
+  async function sellOne(): Promise<ReturnType<typeof userEvent.setup>> {
+    const user = userEvent.setup()
+    render(<PosPage />)
+    await user.keyboard('8850999320014{Enter}')
+    await waitFor(() => expect(useCartStore.getState().items).toHaveLength(1))
+    await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
+    await payCashExact(user)
+    await screen.findByRole('status')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    getByBarcode.mockClear()
+    return user
+  }
+
+  it('shows Print Receipt next to the success message; it prints the sale just made and puts focus back on the scan field', async () => {
+    const user = await sellOne()
+
+    expect(screen.getByRole('status')).toHaveTextContent('Sale completed — ฿20.00')
+    await user.click(screen.getByRole('button', { name: 'Print Receipt' }))
+
+    expect(print).toHaveBeenCalledWith('sale-42', false)
+    expect(document.activeElement).toBe(screen.getByLabelText('Barcode'))
+  })
+
+  it('focus is on the scan field before the print answers', async () => {
+    print.mockReturnValue(new Promise(() => {}))
+    const user = await sellOne()
+
+    await user.click(screen.getByRole('button', { name: 'Print Receipt' }))
+
+    expect(document.activeElement).toBe(screen.getByLabelText('Barcode'))
+  })
+
+  it('a scan right after clicking print goes to the product lookup and prints only once', async () => {
+    print.mockReturnValue(new Promise(() => {}))
+    const user = await sellOne()
+
+    await user.click(screen.getByRole('button', { name: 'Print Receipt' }))
+    await user.keyboard('8850999320014{Enter}')
+
+    await waitFor(() => expect(getByBarcode).toHaveBeenCalledWith('8850999320014'))
+    await waitFor(() => expect(useCartStore.getState().items).toHaveLength(1))
+    expect(print).toHaveBeenCalledTimes(1)
+  })
+
+  it('is disabled while printing, and a second click prints nothing more', async () => {
+    const pending = deferred<{ status: 'PRINTED' }>()
+    print.mockReturnValue(pending.promise)
+    const user = await sellOne()
+
+    await user.click(screen.getByRole('button', { name: 'Print Receipt' }))
+
+    expect(screen.getByRole('button', { name: 'Print Receipt' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Print Receipt' }))
+    expect(print).toHaveBeenCalledTimes(1)
+
+    pending.resolve({ status: 'PRINTED' })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Print Copy' })).toBeEnabled())
+  })
+
+  it('after PRINTED the button becomes Print Copy and prints a copy', async () => {
+    const user = await sellOne()
+
+    await user.click(screen.getByRole('button', { name: 'Print Receipt' }))
+    await user.click(await screen.findByRole('button', { name: 'Print Copy' }))
+
+    expect(print).toHaveBeenNthCalledWith(2, 'sale-42', true)
+    expect(document.activeElement).toBe(screen.getByLabelText('Barcode'))
+  })
+
+  it.each([[{ status: 'CANCELLED' }], [{ status: 'FAILED', message: 'Printer is out of paper' }]])(
+    'after %o it stays Print Receipt',
+    async (result) => {
+      print.mockResolvedValue(result)
+      const user = await sellOne()
+
+      await user.click(screen.getByRole('button', { name: 'Print Receipt' }))
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Print Receipt' })).toBeEnabled()
+      )
+      await user.click(screen.getByRole('button', { name: 'Print Receipt' }))
+
+      expect(print).toHaveBeenNthCalledWith(2, 'sale-42', false)
+      expect(screen.queryByRole('button', { name: 'Print Copy' })).not.toBeInTheDocument()
+    }
+  )
+
+  it('a failed print shows an alert, keeps the success message and never completes the sale again', async () => {
+    print.mockResolvedValue({ status: 'FAILED', message: 'Printer is out of paper' })
+    const user = await sellOne()
+
+    await user.click(screen.getByRole('button', { name: 'Print Receipt' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not print the receipt: Printer is out of paper'
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('Sale completed — ฿20.00')
+    expect(complete).toHaveBeenCalledTimes(1)
+  })
+
+  it('a cancelled print dialog shows no error', async () => {
+    print.mockResolvedValue({ status: 'CANCELLED' })
+    const user = await sellOne()
+
+    await user.click(screen.getByRole('button', { name: 'Print Receipt' }))
+
+    await waitFor(() => expect(print).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Print Receipt' })).toBeEnabled())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('NOT_CONFIGURED shows an alert pointing to the Receipt tab', async () => {
+    print.mockResolvedValue({ status: 'NOT_CONFIGURED' })
+    const user = await sellOne()
+
+    await user.click(screen.getByRole('button', { name: 'Print Receipt' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Set up the shop name and address in the Receipt tab first'
+    )
+  })
+
+  it('scanning the next item removes the button and the success message', async () => {
+    const user = await sellOne()
+    expect(screen.getByRole('button', { name: 'Print Receipt' })).toBeInTheDocument()
+
+    await user.keyboard('8850999320014{Enter}')
+
+    expect(screen.queryByRole('button', { name: 'Print Receipt' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Sale completed/)).not.toBeInTheDocument()
+  })
+
+  it('clicking a product tile removes the button and the success message, but keeps a print error', async () => {
+    print.mockResolvedValue({ status: 'FAILED', message: 'Printer is out of paper' })
+    const user = await sellOne()
+    await user.click(screen.getByRole('button', { name: 'Print Receipt' }))
+    await screen.findByRole('alert')
+
+    await user.click(screen.getByRole('button', { name: /^Kibble/ }))
+
+    await waitFor(() => expect(useCartStore.getState().items).toHaveLength(1))
+    expect(screen.queryByRole('button', { name: 'Print Receipt' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Sale completed/)).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Bill #42 — Could not print the receipt: Printer is out of paper'
+    )
+  })
+
+  it.each([
+    [
+      { status: 'FAILED', message: 'Printer is out of paper' },
+      'Bill #42 — Could not print the receipt: Printer is out of paper'
+    ],
+    [
+      { status: 'NOT_CONFIGURED' },
+      'Bill #42 — Set up the shop name and address in the Receipt tab first'
+    ]
+  ])(
+    'a print answering %o after the next bill started still shows its error, without taking focus',
+    async (result, message) => {
+      const pending = deferred<PrintResult>()
+      print.mockReturnValue(pending.promise)
+      const user = await sellOne()
+      await user.click(screen.getByRole('button', { name: 'Print Receipt' }))
+      await user.keyboard('8850999320014{Enter}')
+      await waitFor(() => expect(useCartStore.getState().items).toHaveLength(1))
+      expect(screen.queryByText(/^Sale completed/)).not.toBeInTheDocument()
+
+      await act(async () => {
+        pending.resolve(result as PrintResult)
+      })
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(message)
+      expect(document.activeElement).toBe(screen.getByLabelText('Barcode'))
+    }
+  )
+
+  it('the next completed sale clears an earlier print error', async () => {
+    print.mockResolvedValue({ status: 'FAILED', message: 'Printer is out of paper' })
+    const user = await sellOne()
+    await user.click(screen.getByRole('button', { name: 'Print Receipt' }))
+    await screen.findByRole('alert')
+    complete.mockResolvedValue({ ...soldSale, id: 'sale-43', billNumber: 43 })
+
+    await user.keyboard('8850999320014{Enter}')
+    await waitFor(() => expect(useCartStore.getState().items).toHaveLength(1))
+    expect(screen.getByRole('alert')).toHaveTextContent('Bill #42')
+    await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
+    await payCashExact(user)
+    await screen.findByRole('button', { name: 'Print Receipt' })
+
+    expect(screen.queryByText(/Could not print the receipt/)).not.toBeInTheDocument()
+  })
+
+  it('the next print click clears an earlier print error', async () => {
+    print
+      .mockResolvedValueOnce({ status: 'FAILED', message: 'Printer is out of paper' })
+      .mockReturnValueOnce(new Promise(() => {}))
+    const user = await sellOne()
+    await user.click(screen.getByRole('button', { name: 'Print Receipt' }))
+    await screen.findByRole('alert')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Print Receipt' })).toBeEnabled())
+
+    await user.click(screen.getByRole('button', { name: 'Print Receipt' }))
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('the next sale starts again at Print Receipt, for the new sale', async () => {
+    const user = await sellOne()
+    await user.click(screen.getByRole('button', { name: 'Print Receipt' }))
+    await screen.findByRole('button', { name: 'Print Copy' })
+    complete.mockResolvedValue({ ...soldSale, id: 'sale-43', billNumber: 43 })
+
+    await user.keyboard('8850999320014{Enter}')
+    await waitFor(() => expect(useCartStore.getState().items).toHaveLength(1))
+    await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
+    await payCashExact(user)
+    await user.click(await screen.findByRole('button', { name: 'Print Receipt' }))
+
+    expect(print).toHaveBeenLastCalledWith('sale-43', false)
   })
 })

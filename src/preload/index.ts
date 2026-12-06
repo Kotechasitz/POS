@@ -15,6 +15,13 @@ import type { StockHistoryEntry } from '../shared/stockHistory'
 import type { BackupInfo, BackupStatus } from '../shared/backup'
 import type { MemberInput, MemberRecord } from '../shared/member'
 import type { HeldCartSummary, HoldCartInput, ResumeHeldCartResult } from '../shared/heldCart'
+import type {
+  PrintResult,
+  ReceiptSettings,
+  ReceiptSettingsInput,
+  ReceiptSettingsWithLogo,
+  SaveTestPdfResult
+} from '../shared/receipt'
 
 // Custom APIs for renderer
 const api = {
@@ -107,6 +114,19 @@ const api = {
     chooseFolder: (): Promise<BackupStatus | null> => ipcRenderer.invoke('backup:chooseFolder'),
     list: (): Promise<BackupInfo[]> => ipcRenderer.invoke('backup:list'),
     restore: (name: string): Promise<void> => ipcRenderer.invoke('backup:restore', name)
+  },
+  receipt: {
+    getSettings: (): Promise<ReceiptSettingsWithLogo> => ipcRenderer.invoke('receipt:getSettings'),
+    saveSettings: (input: ReceiptSettingsInput): Promise<ReceiptSettings> =>
+      ipcRenderer.invoke('receipt:saveSettings', input),
+    chooseLogo: (): Promise<ReceiptSettingsWithLogo | null> =>
+      ipcRenderer.invoke('receipt:chooseLogo'),
+    removeLogo: (): Promise<ReceiptSettings> => ipcRenderer.invoke('receipt:removeLogo'),
+    listPrinters: (): Promise<string[]> => ipcRenderer.invoke('receipt:listPrinters'),
+    print: (saleId: string, copy: boolean): Promise<PrintResult> =>
+      ipcRenderer.invoke('receipt:print', saleId, copy),
+    printTest: (): Promise<PrintResult> => ipcRenderer.invoke('receipt:printTest'),
+    saveTestPdf: (): Promise<SaveTestPdfResult> => ipcRenderer.invoke('receipt:saveTestPdf')
   }
 }
 

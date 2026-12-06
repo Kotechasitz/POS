@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { eq } from 'drizzle-orm'
+import { eq, max } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { members, products, sales, saleItems, stockTransactions } from '../schema'
 import type { SaleLineInput, SaleItemRecord, SaleRecord, PaymentMethod } from '../../../shared/sale'
@@ -192,9 +192,16 @@ export function completeSale(
       )
     }
 
+    const lastBillNumber = tx
+      .select({ value: max(sales.billNumber) })
+      .from(sales)
+      .get()?.value
+    const billNumber = (lastBillNumber ?? 0) + 1
+
     tx.insert(sales)
       .values({
         id: saleId,
+        billNumber,
         totalCents: total.cents,
         status: 'COMPLETED',
         paymentMethod,
@@ -212,6 +219,7 @@ export function completeSale(
 
     return {
       id: saleId,
+      billNumber,
       totalCents: total.cents,
       status: 'COMPLETED',
       paymentMethod,

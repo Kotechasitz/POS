@@ -3,7 +3,6 @@ import fs from 'node:fs'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import {
   listSales,
-  getBillNumbers,
   getSaleWithItems,
   voidSale
 } from '../database/repositories/sales-history-repository'
@@ -46,11 +45,10 @@ export function registerSalesHistoryHandlers(db: BetterSQLite3Database): void {
       const exported = saleIds
         .map((id) => getSaleWithItems(db, id))
         .filter((sale): sale is SaleRecord => sale !== undefined)
-      const billNumbers = getBillNumbers(db, new Set(exported.map((sale) => sale.id)))
       const rows = exported.map((sale) => {
         const date = new Date(sale.createdAt)
         return [
-          `#${billNumbers.get(sale.id)}`,
+          `#${sale.billNumber}`,
           date.toLocaleDateString(),
           date.toLocaleTimeString(),
           sale.paymentMethod,

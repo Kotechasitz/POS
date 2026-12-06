@@ -1,5 +1,6 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import type { SaleRecord } from '../../../../shared/sale'
+import { usePrintReceipt } from '../receipt/usePrintReceipt'
 import { Money } from '../../../../shared/money'
 import { MEMBER_DISCOUNT_PERCENT } from '../../../../shared/member'
 import { formatDateTime } from '../../lib/formatDate'
@@ -10,6 +11,16 @@ export interface SaleDetailModalProps {
 }
 
 function SaleDetailModal({ sale, onClose }: SaleDetailModalProps): React.JSX.Element {
+  const panelRef = useRef<HTMLDivElement>(null)
+  const { printing, error: printError, print } = usePrintReceipt()
+
+  async function handlePrintCopyClick(): Promise<void> {
+    // Sales History has no scan field: move focus off the button so a
+    // scanner's Enter can't press it again once printing is done.
+    panelRef.current?.focus()
+    await print(sale.id, true)
+  }
+
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent): void {
       if (event.key === 'Escape') {
@@ -29,6 +40,8 @@ function SaleDetailModal({ sale, onClose }: SaleDetailModalProps): React.JSX.Ele
   return (
     <div className="modal-backdrop" onClick={handleBackdropClick}>
       <div
+        ref={panelRef}
+        tabIndex={-1}
         className="modal-panel"
         role="dialog"
         aria-modal="true"
@@ -88,7 +101,21 @@ function SaleDetailModal({ sale, onClose }: SaleDetailModalProps): React.JSX.Ele
         )}
         <p className="sale-detail-total">Total: {Money.fromCents(sale.totalCents).format()}</p>
 
+        {printError && (
+          <p role="alert" className="alert alert-danger">
+            {printError}
+          </p>
+        )}
+
         <div className="modal-actions">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => void handlePrintCopyClick()}
+            disabled={printing}
+          >
+            Print Copy
+          </button>
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             Close
           </button>

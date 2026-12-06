@@ -1,11 +1,12 @@
-import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import SaleDetailModal from './SaleDetailModal'
 import type { SaleRecord } from '../../../../shared/sale'
 
 const sale: SaleRecord = {
   id: 'sale-1',
+  billNumber: 1,
   totalCents: 6000,
   status: 'COMPLETED',
   paymentMethod: 'CASH',
@@ -157,5 +158,91 @@ describe('SaleDetailModal', () => {
     render(<SaleDetailModal sale={sale} onClose={vi.fn()} />)
 
     expect(screen.queryByText(/Voided/)).not.toBeInTheDocument()
+  })
+
+  describe('Print Copy', () => {
+    let print: ReturnType<typeof vi.fn>
+
+    beforeEach(() => {
+      print = vi.fn().mockResolvedValue({ status: 'PRINTED' })
+      window.api = { receipt: { print } } as unknown as Window['api']
+    })
+
+    it('prints a copy of this sale', async () => {
+      const user = userEvent.setup()
+      render(<SaleDetailModal sale={sale} onClose={vi.fn()} />)
+
+      await user.click(screen.getByRole('button', { name: 'Print Copy' }))
+
+      expect(print).toHaveBeenCalledWith('sale-1', true)
+    })
+
+    it('prints a voided sale too', async () => {
+      const user = userEvent.setup()
+      render(
+        <SaleDetailModal
+          sale={{ ...sale, status: 'VOID', voidReason: 'Wrong item', voidedAt: sale.createdAt }}
+          onClose={vi.fn()}
+        />
+      )
+
+      await user.click(screen.getByRole('button', { name: 'Print Copy' }))
+
+      expect(print).toHaveBeenCalledWith('sale-1', true)
+    })
+
+    it.each([
+      [
+        { status: 'FAILED', message: 'Printer is out of paper' },
+        'Could not print the receipt: Printer is out of paper'
+      ],
+      [{ status: 'NOT_CONFIGURED' }, 'Set up the shop name and address in the Receipt tab first']
+    ])('shows %o as an error inside the modal', async (result, message) => {
+      print.mockResolvedValue(result)
+      const user = userEvent.setup()
+      render(<SaleDetailModal sale={sale} onClose={vi.fn()} />)
+
+      await user.click(screen.getByRole('button', { name: 'Print Copy' }))
+
+      expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent(
+        message
+      )
+    })
+
+    it('a cancelled print dialog shows no error', async () => {
+      print.mockResolvedValue({ status: 'CANCELLED' })
+      const user = userEvent.setup()
+      render(<SaleDetailModal sale={sale} onClose={vi.fn()} />)
+
+      await user.click(screen.getByRole('button', { name: 'Print Copy' }))
+
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Print Copy' })).toBeEnabled())
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
+    it('is disabled while printing, and focus leaves the button so a scan cannot press it', async () => {
+      print.mockReturnValue(new Promise(() => {}))
+      const user = userEvent.setup()
+      render(<SaleDetailModal sale={sale} onClose={vi.fn()} />)
+
+      await user.click(screen.getByRole('button', { name: 'Print Copy' }))
+
+      expect(screen.getByRole('button', { name: 'Print Copy' })).toBeDisabled()
+      expect(document.activeElement).not.toBe(screen.getByRole('button', { name: 'Print Copy' }))
+      await user.keyboard('8850999320014{Enter}')
+      expect(print).toHaveBeenCalledTimes(1)
+    })
+
+    it('a scan after the print has finished does not print again', async () => {
+      const user = userEvent.setup()
+      render(<SaleDetailModal sale={sale} onClose={vi.fn()} />)
+
+      await user.click(screen.getByRole('button', { name: 'Print Copy' }))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Print Copy' })).toBeEnabled())
+      await user.keyboard('8850999320014{Enter}')
+
+      expect(print).toHaveBeenCalledTimes(1)
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+    })
   })
 })

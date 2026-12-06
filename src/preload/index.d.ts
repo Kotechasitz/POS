@@ -14,6 +14,13 @@ import type { StockHistoryEntry } from '../shared/stockHistory'
 import type { BackupInfo, BackupStatus } from '../shared/backup'
 import type { MemberInput, MemberRecord } from '../shared/member'
 import type { HeldCartSummary, HoldCartInput, ResumeHeldCartResult } from '../shared/heldCart'
+import type {
+  PrintResult,
+  ReceiptSettings,
+  ReceiptSettingsInput,
+  ReceiptSettingsWithLogo,
+  SaveTestPdfResult
+} from '../shared/receipt'
 
 declare global {
   interface Window {
@@ -78,6 +85,16 @@ declare global {
         chooseFolder: () => Promise<BackupStatus | null>
         list: () => Promise<BackupInfo[]>
         restore: (name: string) => Promise<void>
+      }
+      receipt: {
+        getSettings: () => Promise<ReceiptSettingsWithLogo>
+        saveSettings: (input: ReceiptSettingsInput) => Promise<ReceiptSettings>
+        chooseLogo: () => Promise<ReceiptSettingsWithLogo | null>
+        removeLogo: () => Promise<ReceiptSettings>
+        listPrinters: () => Promise<string[]>
+        print: (saleId: string, copy: boolean) => Promise<PrintResult>
+        printTest: () => Promise<PrintResult>
+        saveTestPdf: () => Promise<SaveTestPdfResult>
       }
     }
   }

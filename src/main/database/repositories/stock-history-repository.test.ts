@@ -132,6 +132,33 @@ describe('getStockHistory', () => {
     expect(rows.every((row) => row.productId === product.id)).toBe(true)
   })
 
+  it('gives sale rows the stored bill number even when the clock went back between sales', () => {
+    const product = createProduct(client.db, {
+      barcode: '1',
+      name: 'A',
+      priceCents: 100,
+      stock: 10
+    })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2030-01-02T00:00:00.000Z'))
+    const first = sell(product, 1)
+    vi.setSystemTime(new Date('2030-01-01T00:00:00.000Z'))
+    const second = sell(product, 1)
+
+    const numbers = new Map(
+      getStockHistory(client.db, product.id)
+        .filter((row) => row.type === 'SALE')
+        .map((row) => [row.referenceId, row.billNumber])
+    )
+
+    expect(numbers).toEqual(
+      new Map([
+        [first.id, 1],
+        [second.id, 2]
+      ])
+    )
+  })
+
   it('does not look up bill numbers when no row references a sale', () => {
     const product = createProduct(client.db, { barcode: '1', name: 'A', priceCents: 100, stock: 3 })
     updateProduct(client.db, product.id, { stock: 8 })
