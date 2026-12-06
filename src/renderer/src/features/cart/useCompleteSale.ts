@@ -9,7 +9,8 @@ export interface UseCompleteSaleResult {
   completeSale: (
     paymentMethod: PaymentMethod,
     discountCents: number,
-    memberId?: string | null
+    memberId?: string | null,
+    cashReceivedCents?: number | null
   ) => Promise<SaleRecord | null>
   clearError: () => void
 }
@@ -22,7 +23,8 @@ export function useCompleteSale(): UseCompleteSaleResult {
     async (
       paymentMethod: PaymentMethod,
       discountCents: number,
-      memberId: string | null = null
+      memberId: string | null = null,
+      cashReceivedCents: number | null = null
     ): Promise<SaleRecord | null> => {
       const items = useCartStore.getState().items
       if (items.length === 0) {
@@ -39,7 +41,13 @@ export function useCompleteSale(): UseCompleteSaleResult {
       setCompleting(true)
       setError(null)
       try {
-        const sale = await window.api.sales.complete(lines, paymentMethod, discountCents, memberId)
+        const sale = await window.api.sales.complete(
+          lines,
+          paymentMethod,
+          discountCents,
+          memberId,
+          cashReceivedCents
+        )
         useCartStore.getState().clear()
         return sale
       } catch (err) {

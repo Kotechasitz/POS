@@ -14,6 +14,7 @@ import type { SaleListItem } from '../shared/salesHistory'
 import type { StockHistoryEntry } from '../shared/stockHistory'
 import type { BackupInfo, BackupStatus } from '../shared/backup'
 import type { MemberInput, MemberRecord } from '../shared/member'
+import type { HeldCartSummary, HoldCartInput, ResumeHeldCartResult } from '../shared/heldCart'
 
 // Custom APIs for renderer
 const api = {
@@ -41,9 +42,17 @@ const api = {
       items: SaleLineInput[],
       paymentMethod: PaymentMethod,
       discountCents: number,
-      memberId?: string | null
+      memberId?: string | null,
+      cashReceivedCents?: number | null
     ): Promise<SaleRecord> =>
-      ipcRenderer.invoke('sales:complete', items, paymentMethod, discountCents, memberId)
+      ipcRenderer.invoke(
+        'sales:complete',
+        items,
+        paymentMethod,
+        discountCents,
+        memberId,
+        cashReceivedCents
+      )
   },
   members: {
     findByPhone: (phone: string): Promise<MemberRecord | null> =>
@@ -53,6 +62,14 @@ const api = {
     update: (id: string, input: MemberInput): Promise<MemberRecord> =>
       ipcRenderer.invoke('members:update', id, input),
     list: (search?: string): Promise<MemberRecord[]> => ipcRenderer.invoke('members:list', search)
+  },
+  heldCarts: {
+    list: (): Promise<HeldCartSummary[]> => ipcRenderer.invoke('heldCarts:list'),
+    hold: (input: HoldCartInput): Promise<HeldCartSummary> =>
+      ipcRenderer.invoke('heldCarts:hold', input),
+    resume: (id: string): Promise<ResumeHeldCartResult> =>
+      ipcRenderer.invoke('heldCarts:resume', id),
+    discard: (id: string): Promise<void> => ipcRenderer.invoke('heldCarts:discard', id)
   },
   dashboard: {
     // `referenceDateIso` lets a caller pin all three period-scoped calls to

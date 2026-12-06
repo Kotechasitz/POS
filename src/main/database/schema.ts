@@ -61,6 +61,8 @@ export const sales = sqliteTable(
     discountCents: integer('discount_cents').notNull().default(0),
     memberId: text('member_id').references(() => members.id),
     memberDiscountCents: integer('member_discount_cents').notNull().default(0),
+    // Cash sales only; null for QR/Card and for sales made before this column existed.
+    cashReceivedCents: integer('cash_received_cents'),
     createdAt: text('created_at').notNull()
   },
   (table) => ({
@@ -99,6 +101,17 @@ export const stockTransactions = sqliteTable(
     productIdIdx: index('stock_transactions_product_id_idx').on(table.productId)
   })
 )
+
+// items_json holds HeldCartLine[] with the prices at hold time; resuming re-reads each product.
+export const heldCarts = sqliteTable('held_carts', {
+  id: text('id').primaryKey(),
+  label: text('label'),
+  memberId: text('member_id').references(() => members.id),
+  discountMode: text('discount_mode').notNull(),
+  discountInput: text('discount_input').notNull(),
+  itemsJson: text('items_json').notNull(),
+  heldAt: text('held_at').notNull()
+})
 
 export const saleVoids = sqliteTable('sale_voids', {
   id: text('id').primaryKey(),

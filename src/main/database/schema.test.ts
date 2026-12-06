@@ -20,6 +20,7 @@ describe('database schema', () => {
 
     expect(tables).toEqual([
       'categories',
+      'held_carts',
       'members',
       'products',
       'sale_items',

@@ -16,8 +16,10 @@ vi.mock('electron', () => ({
   app: { getPath: vi.fn() }
 }))
 
+import { eq } from 'drizzle-orm'
 import { registerSaleHandlers } from './register-sale-handlers'
 import { createDbClient, type DbClient } from '../database/client'
+import { sales } from '../database/schema'
 import { createProduct } from '../database/repositories/product-repository'
 import { InsufficientStockError } from '../database/repositories/sale-repository'
 import { createMember, MemberNotFoundError } from '../database/repositories/member-repository'
@@ -130,5 +132,47 @@ describe('registerSaleHandlers', () => {
     expect(() => completeHandler({}, [line], 'CASH', 0, 'no-such-member')).toThrow(
       MemberNotFoundError
     )
+  })
+
+  it('sales:complete forwards the cash received to the sale', () => {
+    const water = createProduct(client.db, {
+      barcode: '222',
+      name: 'Water',
+      priceCents: 1000,
+      stock: 5
+    })
+    const completeHandler = handlers.get('sales:complete')!
+    const line: SaleLineInput = {
+      productId: water.id,
+      productName: water.name,
+      unitPriceCents: water.priceCents,
+      quantity: 2
+    }
+
+    const sale = completeHandler({}, [line], 'CASH', 0, null, 10000) as SaleRecord
+
+    expect(sale.cashReceivedCents).toBe(10000)
+    const saved = client.db.select().from(sales).where(eq(sales.id, sale.id)).get()
+    expect(saved?.cashReceivedCents).toBe(10000)
+  })
+
+  it('sales:complete records no cash received when the argument is omitted', () => {
+    const water = createProduct(client.db, {
+      barcode: '222',
+      name: 'Water',
+      priceCents: 1000,
+      stock: 5
+    })
+    const completeHandler = handlers.get('sales:complete')!
+    const line: SaleLineInput = {
+      productId: water.id,
+      productName: water.name,
+      unitPriceCents: water.priceCents,
+      quantity: 2
+    }
+
+    const sale = completeHandler({}, [line], 'CASH', 0) as SaleRecord
+
+    expect(sale.cashReceivedCents).toBeNull()
   })
 })

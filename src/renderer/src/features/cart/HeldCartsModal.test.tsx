@@ -2,25 +2,21 @@ import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import HeldCartsModal from './HeldCartsModal'
-import type { HeldCart } from './heldCartsStore'
+import type { HeldCartSummary } from '../../../../shared/heldCart'
 
-const held: HeldCart = {
+const held: HeldCartSummary = {
   id: 'held-1',
   label: 'Table 4',
-  items: [
-    { productId: '1', barcode: '111', name: 'Coke', unitPriceCents: 2000, stock: 5, quantity: 2 }
-  ],
-  discount: { mode: 'BAHT', input: '' },
-  member: null,
+  itemCount: 2,
+  totalCents: 4000,
   heldAt: '2026-09-05T10:00:00.000Z'
 }
 
-const untitledHeld: HeldCart = {
+const untitledHeld: HeldCartSummary = {
   id: 'held-2',
   label: null,
-  items: [],
-  discount: { mode: 'BAHT', input: '' },
-  member: null,
+  itemCount: 0,
+  totalCents: 0,
   heldAt: '2026-09-05T10:05:00.000Z'
 }
 
@@ -33,6 +29,7 @@ describe('HeldCartsModal', () => {
         onResume={vi.fn()}
         onDiscard={vi.fn()}
         onClose={vi.fn()}
+        busy={false}
       />
     )
     expect(screen.getByText('No held carts.')).toBeInTheDocument()
@@ -46,11 +43,84 @@ describe('HeldCartsModal', () => {
         onResume={vi.fn()}
         onDiscard={vi.fn()}
         onClose={vi.fn()}
+        busy={false}
       />
     )
     expect(screen.getByText('Table 4')).toBeInTheDocument()
     expect(screen.getByText(/2 item\(s\)/)).toBeInTheDocument()
     expect(screen.getByText(/฿40\.00/)).toBeInTheDocument()
+  })
+
+  it('while busy, disables every button and ignores Escape and the backdrop', async () => {
+    const user = userEvent.setup()
+    const onResume = vi.fn()
+    const onClose = vi.fn()
+    render(
+      <HeldCartsModal
+        heldCarts={[held, untitledHeld]}
+        error={null}
+        onResume={onResume}
+        onDiscard={vi.fn()}
+        onClose={onClose}
+        busy={true}
+      />
+    )
+
+    for (const button of screen.getAllByRole('button', { name: 'Resume' })) {
+      expect(button).toBeDisabled()
+    }
+    for (const button of screen.getAllByRole('button', { name: 'Discard' })) {
+      expect(button).toBeDisabled()
+    }
+    expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled()
+
+    await user.click(screen.getAllByRole('button', { name: 'Resume' })[1])
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('dialog').parentElement as HTMLElement)
+
+    expect(onResume).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('can be closed again once it is no longer busy', async () => {
+    const user = userEvent.setup()
+    const onClose = vi.fn()
+    const props = {
+      heldCarts: [held],
+      error: null,
+      onResume: vi.fn(),
+      onDiscard: vi.fn(),
+      onClose
+    }
+    const { rerender } = render(<HeldCartsModal {...props} busy={true} />)
+    rerender(<HeldCartsModal {...props} busy={false} />)
+
+    expect(screen.getByRole('button', { name: 'Close' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('dialog').parentElement as HTMLElement)
+
+    expect(onClose).toHaveBeenCalledTimes(3)
+  })
+
+  it('calls onClose when the backdrop is clicked', async () => {
+    const user = userEvent.setup()
+    const onClose = vi.fn()
+    render(
+      <HeldCartsModal
+        heldCarts={[]}
+        error={null}
+        onResume={vi.fn()}
+        onDiscard={vi.fn()}
+        onClose={onClose}
+        busy={false}
+      />
+    )
+
+    await user.click(screen.getByRole('dialog').parentElement as HTMLElement)
+
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 
   it('shows "Untitled" for a held cart with no label', () => {
@@ -61,6 +131,7 @@ describe('HeldCartsModal', () => {
         onResume={vi.fn()}
         onDiscard={vi.fn()}
         onClose={vi.fn()}
+        busy={false}
       />
     )
     expect(screen.getByText('Untitled')).toBeInTheDocument()
@@ -76,6 +147,7 @@ describe('HeldCartsModal', () => {
         onResume={onResume}
         onDiscard={vi.fn()}
         onClose={vi.fn()}
+        busy={false}
       />
     )
 
@@ -93,6 +165,7 @@ describe('HeldCartsModal', () => {
         onResume={vi.fn()}
         onDiscard={onDiscard}
         onClose={vi.fn()}
+        busy={false}
       />
     )
 
@@ -108,6 +181,7 @@ describe('HeldCartsModal', () => {
         onResume={vi.fn()}
         onDiscard={vi.fn()}
         onClose={vi.fn()}
+        busy={false}
       />
     )
     expect(screen.getByRole('alert')).toHaveTextContent(
@@ -125,6 +199,7 @@ describe('HeldCartsModal', () => {
         onResume={vi.fn()}
         onDiscard={vi.fn()}
         onClose={onClose}
+        busy={false}
       />
     )
 
@@ -142,6 +217,7 @@ describe('HeldCartsModal', () => {
         onResume={vi.fn()}
         onDiscard={vi.fn()}
         onClose={onClose}
+        busy={false}
       />
     )
 

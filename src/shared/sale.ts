@@ -41,6 +41,8 @@ export interface SaleRecord {
   discountCents: number
   memberId: string | null
   memberDiscountCents: number
+  // Cash sales only; null for QR/Card and for sales made before it was recorded.
+  cashReceivedCents: number | null
   createdAt: string
   items: SaleItemRecord[]
   // Detail only (getSaleWithItems): null when the sale has no member.

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { useCartStore, lineTotalCents, cartTotalCents } from './cartStore'
+import { useCartStore, lineTotalCents, cartTotalCents, parseQuantity } from './cartStore'
 
 const coke = { id: '1', barcode: '111', name: 'Coke', priceCents: 2000, stock: 5 }
 const water = { id: '2', barcode: '222', name: 'Water', priceCents: 1000, stock: 1 }
@@ -63,14 +63,35 @@ describe('useCartStore', () => {
     expect(useCartStore.getState().items[0].quantity).toBe(1)
   })
 
-  it('setQuantity clamps to the stored stock and ignores invalid values', () => {
+  it('setQuantity sets a quantity within stock and rejects, without clamping, anything else', () => {
     useCartStore.getState().addScannedProduct(coke)
-    useCartStore.getState().setQuantity('1', 3)
+    expect(useCartStore.getState().setQuantity('1', 3)).toEqual({ ok: true })
+    expect(useCartStore.getState().setQuantity('1', 999)).toEqual({
+      ok: false,
+      reason: 'out-of-stock'
+    })
+    expect(useCartStore.getState().setQuantity('1', 0)).toEqual({ ok: false, reason: 'invalid' })
+    expect(useCartStore.getState().setQuantity('1', 1.5)).toEqual({ ok: false, reason: 'invalid' })
     expect(useCartStore.getState().items[0].quantity).toBe(3)
-    useCartStore.getState().setQuantity('1', 999)
+  })
+
+  it('setQuantity accepts exactly the stock and reports a product not in the cart', () => {
+    useCartStore.getState().addScannedProduct(coke)
+    expect(useCartStore.getState().setQuantity('1', 5)).toEqual({ ok: true })
     expect(useCartStore.getState().items[0].quantity).toBe(5)
-    useCartStore.getState().setQuantity('1', 0)
-    expect(useCartStore.getState().items[0].quantity).toBe(5)
+    expect(useCartStore.getState().setQuantity('nope', 1)).toEqual({
+      ok: false,
+      reason: 'not-found'
+    })
+  })
+
+  it('parseQuantity accepts only a plain positive whole number', () => {
+    expect(parseQuantity('12')).toBe(12)
+    expect(parseQuantity(' 3 ')).toBe(3)
+    for (const bad of ['', '0', '012', '00000012', '1.5', '-1', '1e2', 'abc']) {
+      expect(parseQuantity(bad)).toBeNull()
+    }
+    expect(parseQuantity('8850999320014885099932001488509993')).toBeNull()
   })
 
   it('removeItem deletes the line entirely', () => {

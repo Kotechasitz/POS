@@ -18,14 +18,25 @@ export interface ScannedProduct {
   stock: number
 }
 
-export type CartActionResult = { ok: true } | { ok: false; reason: 'out-of-stock' | 'not-found' }
+export type CartActionResult =
+  { ok: true } | { ok: false; reason: 'out-of-stock' | 'not-found' | 'invalid' }
+
+// A leading zero is rejected too: a scanned EAN-8 like 00000003 is not a quantity.
+export function parseQuantity(input: string): number | null {
+  const trimmed = input.trim()
+  if (!/^[1-9]\d*$/.test(trimmed)) {
+    return null
+  }
+  const quantity = Number(trimmed)
+  return Number.isSafeInteger(quantity) ? quantity : null
+}
 
 interface CartState {
   items: CartItem[]
   addScannedProduct: (product: ScannedProduct) => CartActionResult
   incrementItem: (productId: string) => CartActionResult
   decrementItem: (productId: string) => void
-  setQuantity: (productId: string, quantity: number) => void
+  setQuantity: (productId: string, quantity: number) => CartActionResult
   removeItem: (productId: string) => void
   clear: () => void
   restoreItems: (items: CartItem[]) => void
@@ -104,14 +115,20 @@ export const useCartStore = create<CartState>((set, get) => ({
   },
 
   setQuantity: (productId, quantity) => {
-    if (!Number.isInteger(quantity) || quantity < 1) {
-      return
+    if (!Number.isSafeInteger(quantity) || quantity < 1) {
+      return { ok: false, reason: 'invalid' }
+    }
+    const item = get().items.find((i) => i.productId === productId)
+    if (!item) {
+      return { ok: false, reason: 'not-found' }
+    }
+    if (quantity > item.stock) {
+      return { ok: false, reason: 'out-of-stock' }
     }
     set({
-      items: get().items.map((item) =>
-        item.productId === productId ? { ...item, quantity: Math.min(quantity, item.stock) } : item
-      )
+      items: get().items.map((i) => (i.productId === productId ? { ...i, quantity } : i))
     })
+    return { ok: true }
   },
 
   removeItem: (productId) => {

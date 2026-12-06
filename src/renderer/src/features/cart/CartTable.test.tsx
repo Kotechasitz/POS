@@ -11,12 +11,30 @@ const items: CartItem[] = [
 
 describe('CartTable', () => {
   it('shows an empty state when the cart has no items', () => {
-    render(<CartTable items={[]} onIncrement={vi.fn()} onDecrement={vi.fn()} onRemove={vi.fn()} />)
+    render(
+      <CartTable
+        items={[]}
+        onIncrement={vi.fn()}
+        onDecrement={vi.fn()}
+        onRemove={vi.fn()}
+        onCommitQuantity={vi.fn()}
+        onQuantityDone={vi.fn()}
+      />
+    )
     expect(screen.getByText('Cart is empty')).toBeInTheDocument()
   })
 
   it('renders a row per cart item with formatted unit price and line total', () => {
-    render(<CartTable items={items} onIncrement={vi.fn()} onDecrement={vi.fn()} onRemove={vi.fn()} />)
+    render(
+      <CartTable
+        items={items}
+        onIncrement={vi.fn()}
+        onDecrement={vi.fn()}
+        onRemove={vi.fn()}
+        onCommitQuantity={vi.fn()}
+        onQuantityDone={vi.fn()}
+      />
+    )
 
     expect(screen.getByText('Coke')).toBeInTheDocument()
     expect(screen.getByText('฿20.00')).toBeInTheDocument()
@@ -33,7 +51,14 @@ describe('CartTable', () => {
     const onIncrement = vi.fn()
     const onDecrement = vi.fn()
     render(
-      <CartTable items={items} onIncrement={onIncrement} onDecrement={onDecrement} onRemove={vi.fn()} />
+      <CartTable
+        items={items}
+        onIncrement={onIncrement}
+        onDecrement={onDecrement}
+        onRemove={vi.fn()}
+        onCommitQuantity={vi.fn()}
+        onQuantityDone={vi.fn()}
+      />
     )
 
     await user.click(screen.getByLabelText('Increase quantity of Coke'))
@@ -44,22 +69,71 @@ describe('CartTable', () => {
   })
 
   it('disables the increment button once quantity reaches the known stock', () => {
-    render(<CartTable items={items} onIncrement={vi.fn()} onDecrement={vi.fn()} onRemove={vi.fn()} />)
+    render(
+      <CartTable
+        items={items}
+        onIncrement={vi.fn()}
+        onDecrement={vi.fn()}
+        onRemove={vi.fn()}
+        onCommitQuantity={vi.fn()}
+        onQuantityDone={vi.fn()}
+      />
+    )
     expect(screen.getByLabelText('Increase quantity of Water')).toBeDisabled()
   })
 
   it('disables the decrement button at quantity 1', () => {
-    render(<CartTable items={items} onIncrement={vi.fn()} onDecrement={vi.fn()} onRemove={vi.fn()} />)
+    render(
+      <CartTable
+        items={items}
+        onIncrement={vi.fn()}
+        onDecrement={vi.fn()}
+        onRemove={vi.fn()}
+        onCommitQuantity={vi.fn()}
+        onQuantityDone={vi.fn()}
+      />
+    )
     expect(screen.getByLabelText('Decrease quantity of Water')).toBeDisabled()
   })
 
   it('calls onRemove with the product id when Remove is clicked', async () => {
     const user = userEvent.setup()
     const onRemove = vi.fn()
-    render(<CartTable items={items} onIncrement={vi.fn()} onDecrement={vi.fn()} onRemove={onRemove} />)
+    render(
+      <CartTable
+        items={items}
+        onIncrement={vi.fn()}
+        onDecrement={vi.fn()}
+        onRemove={onRemove}
+        onCommitQuantity={vi.fn()}
+        onQuantityDone={vi.fn()}
+      />
+    )
 
     await user.click(screen.getAllByRole('button', { name: 'Remove' })[0])
     expect(onRemove).toHaveBeenCalledWith('1')
+  })
+
+  it('lets the quantity be typed and passes the commit and done callbacks through', async () => {
+    const user = userEvent.setup()
+    const onCommitQuantity = vi.fn().mockReturnValue(true)
+    const onQuantityDone = vi.fn()
+    render(
+      <CartTable
+        items={items}
+        onIncrement={vi.fn()}
+        onDecrement={vi.fn()}
+        onRemove={vi.fn()}
+        onCommitQuantity={onCommitQuantity}
+        onQuantityDone={onQuantityDone}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Edit quantity of Coke' }))
+    await user.keyboard('3{Enter}')
+
+    expect(onCommitQuantity).toHaveBeenCalledWith('1', '3')
+    expect(onQuantityDone).toHaveBeenCalledTimes(1)
   })
 
   it('disables every increment/decrement/remove button when disabled is true', () => {
@@ -69,6 +143,8 @@ describe('CartTable', () => {
         onIncrement={vi.fn()}
         onDecrement={vi.fn()}
         onRemove={vi.fn()}
+        onCommitQuantity={vi.fn()}
+        onQuantityDone={vi.fn()}
         disabled
       />
     )
@@ -76,5 +152,6 @@ describe('CartTable', () => {
     expect(screen.getByLabelText('Increase quantity of Coke')).toBeDisabled()
     expect(screen.getByLabelText('Decrease quantity of Coke')).toBeDisabled()
     expect(screen.getAllByRole('button', { name: 'Remove' })[0]).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Edit quantity of Coke' })).toBeDisabled()
   })
 })

@@ -1,11 +1,14 @@
 import { Money } from '../../../../shared/money'
 import { lineTotalCents, type CartItem } from './cartStore'
+import QuantityCell, { type QuantityCellProps } from './QuantityCell'
 
 export interface CartTableProps {
   items: CartItem[]
   onIncrement: (productId: string) => void
   onDecrement: (productId: string) => void
   onRemove: (productId: string) => void
+  onCommitQuantity: QuantityCellProps['onCommit']
+  onQuantityDone: QuantityCellProps['onDone']
   disabled?: boolean
 }
 
@@ -38,6 +41,8 @@ function CartTable({
   onIncrement,
   onDecrement,
   onRemove,
+  onCommitQuantity,
+  onQuantityDone,
   disabled
 }: CartTableProps): React.JSX.Element {
   if (items.length === 0) {
@@ -83,7 +88,12 @@ function CartTable({
                 >
                   −
                 </button>
-                <span>{item.quantity}</span>
+                <QuantityCell
+                  item={item}
+                  disabled={disabled}
+                  onCommit={onCommitQuantity}
+                  onDone={onQuantityDone}
+                />
                 <button
                   type="button"
                   className="btn btn-secondary btn-icon"

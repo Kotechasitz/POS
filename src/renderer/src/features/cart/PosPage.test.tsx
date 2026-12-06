@@ -3,7 +3,13 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import PosPage from './PosPage'
 import { useCartStore } from './cartStore'
-import { useHeldCartsStore } from './heldCartsStore'
+import type { CartItem } from './cartStore'
+import type {
+  CartMember,
+  HeldCartSummary,
+  HoldCartInput,
+  ResumeHeldCartResult
+} from '../../../../shared/heldCart'
 import type { ProductRecord } from '../../../../shared/product'
 import type { SaleRecord } from '../../../../shared/sale'
 import type { MemberRecord } from '../../../../shared/member'
@@ -22,12 +28,108 @@ const coke: ProductRecord = {
   updatedAt: ''
 }
 
+interface FakeHeldCart {
+  summary: HeldCartSummary
+  input: HoldCartInput
+  items: CartItem[]
+}
+
+function fakeHeldCart(id: string, label: string | null, items: CartItem[]): FakeHeldCart {
+  return {
+    summary: {
+      id,
+      label,
+      itemCount: items.reduce((total, item) => total + item.quantity, 0),
+      totalCents: items.reduce((total, item) => total + item.unitPriceCents * item.quantity, 0),
+      heldAt: '2026-12-05T10:00:00.000Z'
+    },
+    input: {
+      label: label ?? '',
+      memberId: null,
+      discount: { mode: 'BAHT', input: '' },
+      items: items.map(({ productId, quantity, unitPriceCents }) => ({
+        productId,
+        quantity,
+        unitPriceCents
+      }))
+    },
+    items
+  }
+}
+
+// Stands in for the main process: keeps its own held carts, and resumes a
+// cart with the cart lines as they were when it was held.
+function fakeHeldCarts(
+  members: CartMember[] = [],
+  initial: FakeHeldCart[] = []
+): Window['api']['heldCarts'] {
+  const carts = [...initial]
+  let nextId = initial.length
+  return {
+    list: vi.fn(async () => carts.map((cart) => cart.summary)),
+    hold: vi.fn(async (input: HoldCartInput) => {
+      nextId += 1
+      const cart = fakeHeldCart(
+        `held-${nextId}`,
+        input.label.trim() || null,
+        useCartStore.getState().items
+      )
+      carts.push({ ...cart, input })
+      return cart.summary
+    }),
+    resume: vi.fn(async (id: string): Promise<ResumeHeldCartResult> => {
+      const index = carts.findIndex((cart) => cart.summary.id === id)
+      if (index < 0) {
+        throw new Error(
+          "Error invoking remote method 'heldCarts:resume': HeldCartNotFoundError: This held cart no longer exists"
+        )
+      }
+      const [cart] = carts.splice(index, 1)
+      return {
+        status: 'RESUMED',
+        items: cart.items,
+        discount: cart.input.discount,
+        member: members.find((member) => member.id === cart.input.memberId) ?? null,
+        changes: []
+      }
+    }),
+    discard: vi.fn(async (id: string) => {
+      const index = carts.findIndex((cart) => cart.summary.id === id)
+      if (index >= 0) {
+        carts.splice(index, 1)
+      }
+    })
+  }
+}
+
+function heldCartsApi(): { [K in keyof Window['api']['heldCarts']]: ReturnType<typeof vi.fn> } {
+  return window.api.heldCarts as unknown as {
+    [K in keyof Window['api']['heldCarts']]: ReturnType<typeof vi.fn>
+  }
+}
+
+const cokeLine: CartItem = {
+  productId: '1',
+  barcode: '111',
+  name: 'Coke',
+  unitPriceCents: 2000,
+  stock: 5,
+  quantity: 2
+}
+
+// Cash now opens a cash step; pay the exact total to complete the sale.
+async function payCashExact(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  await user.click(await screen.findByRole('button', { name: 'Cash' }))
+  await user.click(screen.getByRole('button', { name: 'Exact' }))
+  await user.click(screen.getByRole('button', { name: 'Confirm' }))
+}
+
 describe('PosPage', () => {
   beforeEach(() => {
     useCartStore.setState({ items: [] })
-    useHeldCartsStore.setState({ heldCarts: [] })
     window.api = {
       dbHealth: vi.fn(),
+      heldCarts: fakeHeldCarts(),
       products: {
         list: vi.fn().mockResolvedValue([coke]),
         create: vi.fn(),
@@ -131,6 +233,7 @@ describe('PosPage', () => {
       discountCents: 0,
       memberId: null,
       memberDiscountCents: 0,
+      cashReceivedCents: null,
       createdAt: '2026-09-03T00:00:00.000Z',
       items: [
         {
@@ -156,13 +259,14 @@ describe('PosPage', () => {
     await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
     await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument())
 
-    await user.click(screen.getByRole('button', { name: 'Cash' }))
+    await payCashExact(user)
 
     expect(window.api.sales.complete).toHaveBeenCalledWith(
       [{ productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 2 }],
       'CASH',
       0,
-      null
+      null,
+      4000
     )
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     await waitFor(() => expect(screen.getByText('Cart is empty')).toBeInTheDocument())
@@ -215,7 +319,7 @@ describe('PosPage', () => {
 
     await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
     await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument())
-    await user.click(screen.getByRole('button', { name: 'Cash' }))
+    await payCashExact(user)
 
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent(
@@ -241,7 +345,7 @@ describe('PosPage', () => {
 
     await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
     await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument())
-    await user.click(screen.getByRole('button', { name: 'Cash' }))
+    await payCashExact(user)
 
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent(
@@ -270,6 +374,7 @@ describe('PosPage', () => {
       discountCents: 0,
       memberId: null,
       memberDiscountCents: 0,
+      cashReceivedCents: null,
       createdAt: '2026-09-03T00:00:00.000Z',
       items: []
     }
@@ -281,12 +386,110 @@ describe('PosPage', () => {
     await waitFor(() => expect(screen.getByRole('cell', { name: 'Coke' })).toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
     await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument())
-    await user.click(screen.getByRole('button', { name: 'Cash' }))
+    await payCashExact(user)
     await waitFor(() => expect(screen.getByRole('status')).toBeInTheDocument())
 
     await user.type(screen.getByLabelText('Barcode'), '111{Enter}')
 
     await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
+  })
+
+  describe('cash received and change', () => {
+    const sale40: SaleRecord = {
+      id: 'sale-1',
+      totalCents: 4000,
+      status: 'COMPLETED',
+      paymentMethod: 'CASH',
+      discountCents: 0,
+      memberId: null,
+      memberDiscountCents: 0,
+      cashReceivedCents: null,
+      createdAt: '2026-09-03T00:00:00.000Z',
+      items: []
+    }
+
+    async function openPaymentWithTwoCokes(
+      user: ReturnType<typeof userEvent.setup>
+    ): Promise<void> {
+      await user.type(screen.getByLabelText('Barcode'), '111{Enter}')
+      await waitFor(() => expect(screen.getByRole('cell', { name: 'Coke' })).toBeInTheDocument())
+      await user.type(screen.getByLabelText('Barcode'), '111{Enter}')
+      await waitFor(() => expect(screen.getByLabelText('Cart total')).toHaveTextContent('฿40.00'))
+      await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
+      await screen.findByRole('dialog')
+    }
+
+    it('a cash sale shows the change and sends the cash received', async () => {
+      const user = userEvent.setup()
+      ;(window.api.sales.complete as ReturnType<typeof vi.fn>).mockResolvedValue({
+        ...sale40,
+        cashReceivedCents: 10000
+      })
+      render(<PosPage />)
+      await openPaymentWithTwoCokes(user)
+
+      await user.click(screen.getByRole('button', { name: 'Cash' }))
+      await user.type(screen.getByLabelText('Cash received'), '100{Enter}')
+
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        'Sale completed — ฿40.00 · Change ฿60.00'
+      )
+      const call = (window.api.sales.complete as ReturnType<typeof vi.fn>).mock.calls[0]
+      expect(call[1]).toBe('CASH')
+      expect(call[4]).toBe(10000)
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(document.activeElement).toBe(screen.getByLabelText('Barcode'))
+    })
+
+    it('a QR sale shows no change and sends no cash received', async () => {
+      const user = userEvent.setup()
+      ;(window.api.sales.complete as ReturnType<typeof vi.fn>).mockResolvedValue({
+        ...sale40,
+        paymentMethod: 'QR'
+      })
+      render(<PosPage />)
+      await openPaymentWithTwoCokes(user)
+
+      await user.click(screen.getByRole('button', { name: 'QR' }))
+
+      const status = await screen.findByRole('status')
+      expect(status).toHaveTextContent(/^Sale completed — ฿40\.00$/)
+      expect(status).not.toHaveTextContent('Change')
+      const call = (window.api.sales.complete as ReturnType<typeof vi.fn>).mock.calls[0]
+      expect(call[1]).toBe('QR')
+      expect(call).toHaveLength(5)
+      expect(call[4]).toBeNull()
+    })
+
+    it('a scanned barcode in the cash field does not complete the sale', async () => {
+      const user = userEvent.setup()
+      render(<PosPage />)
+      await openPaymentWithTwoCokes(user)
+
+      await user.click(screen.getByRole('button', { name: 'Cash' }))
+      await user.keyboard('8850999320014{Enter}')
+
+      expect(window.api.sales.complete).not.toHaveBeenCalled()
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+      expect(screen.getByLabelText('Cart total')).toHaveTextContent('฿40.00')
+    })
+
+    it('keeps the success message until a product tile is pressed', async () => {
+      const user = userEvent.setup()
+      ;(window.api.sales.complete as ReturnType<typeof vi.fn>).mockResolvedValue(sale40)
+      render(<PosPage />)
+      await openPaymentWithTwoCokes(user)
+      await payCashExact(user)
+      await screen.findByRole('status')
+
+      await user.click(screen.getByLabelText('Member phone'))
+      expect(screen.getByRole('status')).toHaveTextContent('Sale completed — ฿40.00')
+
+      await user.click(screen.getByRole('button', { name: /^Coke/ }))
+
+      await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
+      await waitFor(() => expect(screen.getByLabelText('Cart total')).toHaveTextContent('฿20.00'))
+    })
   })
 
   it('renders a clickable product grid populated from the products list', async () => {
@@ -317,7 +520,7 @@ describe('PosPage', () => {
     await user.type(screen.getByLabelText('Label (optional)'), 'Table 4')
     await user.click(screen.getByRole('button', { name: 'Hold' }))
 
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(screen.getByText('Cart is empty')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Held Carts (1)' })).toBeInTheDocument()
   })
@@ -337,7 +540,7 @@ describe('PosPage', () => {
     await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: 'Resume' }))
 
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(screen.getByRole('cell', { name: 'Coke' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Held Carts (0)' })).toBeInTheDocument()
   })
@@ -388,7 +591,7 @@ describe('PosPage', () => {
     await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: 'Resume' }))
 
-    expect(screen.getByLabelText('Discount (Baht)')).toHaveValue(5)
+    await waitFor(() => expect(screen.getByLabelText('Discount (Baht)')).toHaveValue(5))
     expect(screen.getByLabelText('Cart total')).toHaveTextContent('฿15.00')
   })
 
@@ -407,7 +610,8 @@ describe('PosPage', () => {
     await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument())
     await user.click(screen.getByRole('button', { name: 'Discard' }))
 
-    expect(screen.getByText('No held carts.')).toBeInTheDocument()
+    expect(await screen.findByText('No held carts.')).toBeInTheDocument()
+    expect(window.api.heldCarts.discard).toHaveBeenCalledWith('held-1')
   })
 
   it('shows a Subtotal row and reduces the Total by the entered discount', async () => {
@@ -493,6 +697,7 @@ describe('PosPage', () => {
       discountCents: 500,
       memberId: null,
       memberDiscountCents: 0,
+      cashReceivedCents: null,
       createdAt: '2026-09-03T00:00:00.000Z',
       items: []
     }
@@ -506,13 +711,14 @@ describe('PosPage', () => {
 
     await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
     await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument())
-    await user.click(screen.getByRole('button', { name: 'Cash' }))
+    await payCashExact(user)
 
     expect(window.api.sales.complete).toHaveBeenCalledWith(
       [{ productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 1 }],
       'CASH',
       500,
-      null
+      null,
+      1500
     )
   })
 
@@ -621,6 +827,297 @@ describe('PosPage', () => {
   })
 })
 
+describe('PosPage held carts', () => {
+  const completedSale: SaleRecord = {
+    id: 'sale-1',
+    totalCents: 2000,
+    status: 'COMPLETED',
+    paymentMethod: 'QR',
+    discountCents: 0,
+    memberId: null,
+    memberDiscountCents: 0,
+    cashReceivedCents: null,
+    createdAt: '2026-12-05T00:00:00.000Z',
+    items: []
+  }
+
+  beforeEach(() => {
+    useCartStore.setState({ items: [] })
+    window.api = {
+      dbHealth: vi.fn(),
+      heldCarts: fakeHeldCarts(),
+      products: {
+        list: vi.fn().mockResolvedValue([coke]),
+        create: vi.fn(),
+        update: vi.fn(),
+        getByBarcode: vi.fn().mockResolvedValue(coke)
+      },
+      categories: {
+        list: vi.fn().mockResolvedValue([]),
+        create: vi.fn(),
+        update: vi.fn(),
+        delete: vi.fn()
+      },
+      sales: {
+        complete: vi.fn().mockResolvedValue(completedSale)
+      }
+    } as unknown as Window['api']
+  })
+
+  function seed(...carts: FakeHeldCart[]): void {
+    window.api.heldCarts = fakeHeldCarts([], carts)
+  }
+
+  async function openHeldCarts(
+    user: ReturnType<typeof userEvent.setup>,
+    count: number
+  ): Promise<HTMLElement> {
+    await user.click(await screen.findByRole('button', { name: `Held Carts (${count})` }))
+    return screen.findByRole('dialog')
+  }
+
+  const repricedResume: ResumeHeldCartResult = {
+    status: 'RESUMED',
+    items: [{ ...cokeLine, unitPriceCents: 2500, quantity: 1 }],
+    discount: { mode: 'BAHT', input: '' },
+    member: null,
+    changes: [
+      { type: 'REPRICED', productName: 'Coke', fromCents: 2000, toCents: 2500 },
+      { type: 'REDUCED', productName: 'Coke', from: 2, to: 1 }
+    ]
+  }
+
+  it('shows the held cart count from the first load', async () => {
+    seed(fakeHeldCart('held-a', 'Table 1', [cokeLine]), fakeHeldCart('held-b', null, [cokeLine]))
+    render(<PosPage />)
+
+    expect(await screen.findByRole('button', { name: 'Held Carts (2)' })).toBeInTheDocument()
+  })
+
+  it('pressing Enter twice while the hold is saving holds once', async () => {
+    const user = userEvent.setup()
+    heldCartsApi().hold.mockReturnValue(new Promise(() => {}))
+    render(<PosPage />)
+    await user.type(screen.getByLabelText('Barcode'), '111{Enter}')
+    await waitFor(() => expect(screen.getByRole('cell', { name: 'Coke' })).toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: 'Hold' }))
+    await screen.findByRole('dialog')
+
+    await user.keyboard('{Enter}')
+    await user.keyboard('{Enter}')
+
+    expect(window.api.heldCarts.hold).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole('button', { name: 'Hold' })).toBeDisabled()
+    expect(screen.getByRole('cell', { name: 'Coke' })).toBeInTheDocument()
+  })
+
+  it('a resumed cart lists what changed under the scan field', async () => {
+    const user = userEvent.setup()
+    seed(fakeHeldCart('held-a', 'Table 1', [cokeLine]))
+    heldCartsApi().resume.mockResolvedValueOnce(repricedResume)
+    render(<PosPage />)
+
+    await openHeldCarts(user, 1)
+    await user.click(screen.getByRole('button', { name: 'Resume' }))
+
+    const changes = await screen.findByRole('status', { name: 'Held cart changes' })
+    const lines = within(changes)
+      .getAllByRole('listitem')
+      .map((li) => li.textContent)
+    expect(lines).toEqual([
+      'Coke price changed from ฿20.00 to ฿25.00',
+      'Coke quantity reduced from 2 to 1'
+    ])
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Cart total')).toHaveTextContent('฿25.00')
+    expect(window.api.heldCarts.resume).toHaveBeenCalledWith('held-a')
+  })
+
+  it('pressing Resume on two carts before the first replies resumes only one', async () => {
+    const user = userEvent.setup()
+    seed(
+      fakeHeldCart('held-a', 'Table 1', [cokeLine]),
+      fakeHeldCart('held-b', 'Table 2', [cokeLine])
+    )
+    heldCartsApi().resume.mockReturnValue(new Promise(() => {}))
+    render(<PosPage />)
+
+    await openHeldCarts(user, 2)
+    const [first, second] = screen.getAllByRole('button', { name: 'Resume' })
+    await user.click(first)
+    await user.click(second)
+
+    expect(window.api.heldCarts.resume).toHaveBeenCalledTimes(1)
+    expect(window.api.heldCarts.resume).toHaveBeenCalledWith('held-a')
+    expect(screen.getByText('Table 2')).toBeInTheDocument()
+    expect(second).toBeDisabled()
+  })
+
+  it('Held Carts cannot be closed while a resume is in flight, then restores into the empty cart', async () => {
+    const user = userEvent.setup()
+    seed(fakeHeldCart('held-a', 'Table 1', [cokeLine]))
+    let resolveResume: (result: ResumeHeldCartResult) => void = () => {}
+    heldCartsApi().resume.mockReturnValueOnce(
+      new Promise<ResumeHeldCartResult>((resolve) => {
+        resolveResume = resolve
+      })
+    )
+    render(<PosPage />)
+    const dialog = await openHeldCarts(user, 1)
+    await user.click(within(dialog).getByRole('button', { name: 'Resume' }))
+
+    await user.keyboard('{Escape}')
+    await user.click(dialog.parentElement as HTMLElement)
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }))
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Close' })).toBeDisabled()
+    expect(screen.getByText('Cart is empty')).toBeInTheDocument()
+
+    resolveResume({
+      status: 'RESUMED',
+      items: [cokeLine],
+      discount: { mode: 'BAHT', input: '' },
+      member: null,
+      changes: []
+    })
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(useCartStore.getState().items).toEqual([cokeLine])
+    expect(screen.getByLabelText('Cart total')).toHaveTextContent('฿40.00')
+  })
+
+  it('a cart with nothing sellable stays held, with a message in the modal', async () => {
+    const user = userEvent.setup()
+    seed(fakeHeldCart('held-a', 'Table 1', [cokeLine]))
+    heldCartsApi().resume.mockResolvedValueOnce({
+      status: 'NOTHING_SELLABLE',
+      changes: [{ type: 'REMOVED', productName: 'Coke', reason: 'OUT_OF_STOCK' }]
+    })
+    render(<PosPage />)
+
+    const dialog = await openHeldCarts(user, 1)
+    await user.click(screen.getByRole('button', { name: 'Resume' }))
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Nothing in this cart can be sold now (Coke). Discard it if you no longer need it.'
+    )
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(within(dialog).getByText('Table 1')).toBeInTheDocument()
+    expect(screen.getByText('Cart is empty')).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('a failed resume shows the message in the modal and reloads the list', async () => {
+    const user = userEvent.setup()
+    seed(fakeHeldCart('held-a', 'Table 1', [cokeLine]))
+    heldCartsApi().resume.mockRejectedValueOnce(
+      new Error(
+        "Error invoking remote method 'heldCarts:resume': HeldCartNotFoundError: This held cart no longer exists"
+      )
+    )
+    render(<PosPage />)
+
+    const dialog = await openHeldCarts(user, 1)
+    await waitFor(() => expect(window.api.heldCarts.list).toHaveBeenCalledTimes(2))
+    await user.click(screen.getByRole('button', { name: 'Resume' }))
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'This held cart no longer exists'
+    )
+    await waitFor(() => expect(window.api.heldCarts.list).toHaveBeenCalledTimes(3))
+    expect(screen.getByText('Cart is empty')).toBeInTheDocument()
+
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('shows a list error in the Held Carts modal', async () => {
+    const user = userEvent.setup()
+    heldCartsApi().list.mockRejectedValue(new Error('Database is locked'))
+    render(<PosPage />)
+
+    const dialog = await openHeldCarts(user, 0)
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Database is locked')
+  })
+
+  it('Clear Cart hides the list of held-cart changes', async () => {
+    const user = userEvent.setup()
+    seed(fakeHeldCart('held-a', 'Table 1', [cokeLine]))
+    heldCartsApi().resume.mockResolvedValueOnce(repricedResume)
+    render(<PosPage />)
+    await openHeldCarts(user, 1)
+    await user.click(screen.getByRole('button', { name: 'Resume' }))
+    await screen.findByRole('status', { name: 'Held cart changes' })
+
+    await user.click(screen.getByRole('button', { name: 'Clear Cart' }))
+
+    expect(screen.queryByRole('status', { name: 'Held cart changes' })).not.toBeInTheDocument()
+  })
+
+  it('the next resume replaces the list of held-cart changes, even if it fails', async () => {
+    const user = userEvent.setup()
+    seed(
+      fakeHeldCart('held-a', 'Table 1', [cokeLine]),
+      fakeHeldCart('held-b', 'Table 2', [cokeLine])
+    )
+    heldCartsApi()
+      .resume.mockResolvedValueOnce(repricedResume)
+      .mockResolvedValueOnce({ status: 'NOTHING_SELLABLE', changes: [] })
+    render(<PosPage />)
+    await openHeldCarts(user, 2)
+    await user.click(screen.getAllByRole('button', { name: 'Resume' })[0])
+    await screen.findByRole('status', { name: 'Held cart changes' })
+    await user.click(screen.getByRole('button', { name: 'Remove' }))
+
+    // The overridden resume left the fake's list untouched, so reopening lists both again.
+    const dialog = await openHeldCarts(user, 1)
+    await user.click(within(dialog).getAllByRole('button', { name: 'Resume' })[0])
+
+    await within(dialog).findByRole('alert')
+    expect(screen.queryByRole('status', { name: 'Held cart changes' })).not.toBeInTheDocument()
+  })
+
+  it('a completed sale hides the list of held-cart changes', async () => {
+    const user = userEvent.setup()
+    seed(fakeHeldCart('held-a', 'Table 1', [cokeLine]))
+    heldCartsApi().resume.mockResolvedValueOnce(repricedResume)
+    render(<PosPage />)
+    await openHeldCarts(user, 1)
+    await user.click(screen.getByRole('button', { name: 'Resume' }))
+    await screen.findByRole('status', { name: 'Held cart changes' })
+
+    await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
+    await user.click(await screen.findByRole('button', { name: 'QR' }))
+
+    await screen.findByText(/^Sale completed/)
+    expect(screen.queryByRole('status', { name: 'Held cart changes' })).not.toBeInTheDocument()
+  })
+
+  it('resuming right after a sale clears the success message, so later warnings show', async () => {
+    const user = userEvent.setup()
+    seed(fakeHeldCart('held-a', 'Table 1', [cokeLine]))
+    render(<PosPage />)
+    await user.type(screen.getByLabelText('Barcode'), '111{Enter}')
+    await waitFor(() => expect(screen.getByRole('cell', { name: 'Coke' })).toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
+    await user.click(await screen.findByRole('button', { name: 'QR' }))
+    await screen.findByText(/^Sale completed/)
+
+    await openHeldCarts(user, 1)
+    await user.click(screen.getByRole('button', { name: 'Resume' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    expect(screen.queryByText(/^Sale completed/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Edit quantity of Coke' }))
+    await user.keyboard('9{Enter}')
+    expect(screen.getByRole('alert')).toHaveTextContent('Only 5 of Coke in stock')
+  })
+})
+
 // A USB barcode scanner is a keyboard: it sends one keydown per digit, then
 // Enter, to whatever has focus. These tests type through user.keyboard (not
 // into the input element) so they fail when focus is not on the scan field.
@@ -636,6 +1133,7 @@ describe('PosPage scan focus', () => {
     discountCents: 0,
     memberId: null,
     memberDiscountCents: 0,
+    cashReceivedCents: null,
     createdAt: '2026-09-03T00:00:00.000Z',
     items: []
   }
@@ -646,9 +1144,9 @@ describe('PosPage scan focus', () => {
 
   beforeEach(() => {
     useCartStore.setState({ items: [] })
-    useHeldCartsStore.setState({ heldCarts: [] })
     window.api = {
       dbHealth: vi.fn(),
+      heldCarts: fakeHeldCarts(),
       products: {
         list: vi.fn().mockResolvedValue([alpha, charlie]),
         create: vi.fn(),
@@ -686,7 +1184,7 @@ describe('PosPage scan focus', () => {
     await scanCharlie(user)
 
     await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
-    await user.click(await screen.findByRole('button', { name: 'Cash' }))
+    await payCashExact(user)
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     await waitFor(() => expect(screen.getByText('Cart is empty')).toBeInTheDocument())
 
@@ -705,7 +1203,7 @@ describe('PosPage scan focus', () => {
     await scanCharlie(user)
 
     await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
-    await user.click(await screen.findByRole('button', { name: 'Cash' }))
+    await payCashExact(user)
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
 
     expect(document.activeElement).toBe(screen.getByLabelText('Barcode'))
@@ -719,9 +1217,11 @@ describe('PosPage scan focus', () => {
     render(<PosPage />)
     await scanCharlie(user)
 
-    // Click (not F12) so focus leaves the scan field: jsdom keeps focus on an
-    // input that becomes disabled, Chromium does not.
-    await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
+    // Press Finish Sale from the keyboard so focus leaves the scan field: jsdom
+    // keeps focus on an input that becomes disabled, Chromium does not. (A
+    // mouse click no longer moves focus; Finish Sale prevents it on mousedown.)
+    screen.getByRole('button', { name: 'Finish Sale' }).focus()
+    await user.keyboard('{Enter}')
     await screen.findByRole('dialog')
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
@@ -801,6 +1301,238 @@ describe('PosPage scan focus', () => {
   })
 })
 
+describe('PosPage typed quantity', () => {
+  beforeEach(() => {
+    useCartStore.setState({ items: [] })
+    window.api = {
+      dbHealth: vi.fn(),
+      heldCarts: fakeHeldCarts(),
+      products: {
+        list: vi.fn().mockResolvedValue([coke]),
+        create: vi.fn(),
+        update: vi.fn(),
+        getByBarcode: vi.fn().mockResolvedValue(coke)
+      },
+      categories: {
+        list: vi.fn().mockResolvedValue([]),
+        create: vi.fn(),
+        update: vi.fn(),
+        delete: vi.fn()
+      },
+      sales: {
+        complete: vi.fn()
+      }
+    } as unknown as Window['api']
+  })
+
+  function cokeQuantity(): number | undefined {
+    return useCartStore.getState().items[0]?.quantity
+  }
+
+  // One Coke (stock 5) in the cart, with its quantity field open.
+  async function openCokeQuantity(): Promise<ReturnType<typeof userEvent.setup>> {
+    const user = userEvent.setup()
+    render(<PosPage />)
+    await user.type(screen.getByLabelText('Barcode'), '111{Enter}')
+    await waitFor(() => expect(screen.getByRole('cell', { name: 'Coke' })).toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: 'Edit quantity of Coke' }))
+    return user
+  }
+
+  it('a typed quantity updates the total and returns focus to the scan field', async () => {
+    const user = await openCokeQuantity()
+
+    await user.keyboard('3{Enter}')
+
+    expect(cokeQuantity()).toBe(3)
+    expect(screen.getByLabelText('Cart total')).toHaveTextContent('฿60.00')
+    expect(document.activeElement).toBe(screen.getByLabelText('Barcode'))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('more than the stock keeps the quantity and names the maximum', async () => {
+    const user = await openCokeQuantity()
+
+    await user.keyboard('9{Enter}')
+
+    expect(cokeQuantity()).toBe(1)
+    expect(screen.getByRole('alert')).toHaveTextContent('Only 5 of Coke in stock')
+    expect(document.activeElement).toBe(screen.getByLabelText('Barcode'))
+  })
+
+  it.each(['8850999320014', '00000003', '88509993200148850999320014'])(
+    'a barcode %s scanned into the quantity field does not change the quantity',
+    async (barcode) => {
+      const user = await openCokeQuantity()
+
+      await user.keyboard(`${barcode}{Enter}`)
+
+      expect(cokeQuantity()).toBe(1)
+      expect(screen.getByRole('alert')).toBeInTheDocument()
+      expect(screen.getByLabelText('Cart total')).toHaveTextContent('฿20.00')
+    }
+  )
+
+  it('an invalid quantity says what is allowed', async () => {
+    const user = await openCokeQuantity()
+
+    await user.keyboard('0{Enter}')
+
+    expect(cokeQuantity()).toBe(1)
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Quantity of Coke must be a whole number from 1 to 5'
+    )
+  })
+
+  it('opening the field and leaving it unchanged neither warns nor changes anything', async () => {
+    const user = await openCokeQuantity()
+
+    await user.keyboard('{Enter}')
+
+    expect(cokeQuantity()).toBe(1)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Edit quantity of Coke' }))
+    await user.keyboard('{F12}')
+
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('F12 while the typed quantity is rejected does not open payment', async () => {
+    const user = await openCokeQuantity()
+
+    await user.keyboard('9')
+    await user.keyboard('{F12}')
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Only 5 of Coke in stock')
+    expect(cokeQuantity()).toBe(1)
+  })
+
+  it('clicking Finish Sale while the typed quantity is rejected does not open payment', async () => {
+    const user = await openCokeQuantity()
+
+    await user.keyboard('9')
+    await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Only 5 of Coke in stock')
+  })
+
+  it('F12 while a valid quantity is typed saves it and opens payment', async () => {
+    const user = await openCokeQuantity()
+
+    await user.keyboard('3')
+    await user.keyboard('{F12}')
+
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(cokeQuantity()).toBe(3)
+    expect(screen.getByLabelText('Cart total')).toHaveTextContent('฿60.00')
+
+    await user.click(screen.getByRole('button', { name: 'Cash' }))
+    expect(screen.getByLabelText('Total')).toHaveTextContent('฿60.00')
+  })
+
+  it('checks the discount against the new quantity when F12 is pressed mid-edit', async () => {
+    const user = await openCokeQuantity()
+    await user.keyboard('3{Enter}')
+    await user.type(screen.getByLabelText('Discount (Baht)'), '50')
+
+    await user.click(screen.getByRole('button', { name: 'Edit quantity of Coke' }))
+    await user.keyboard('1')
+    await user.keyboard('{F12}')
+
+    expect(cokeQuantity()).toBe(1)
+    expect(screen.getByRole('alert')).toHaveTextContent('Discount cannot exceed the subtotal')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('in percent mode, F12 mid-edit takes the discount from the new quantity', async () => {
+    const user = await openCokeQuantity()
+    await user.keyboard('3{Enter}')
+    await user.click(screen.getByRole('button', { name: 'Discount in percent' }))
+    await user.type(screen.getByLabelText('Discount (%)'), '50')
+
+    await user.click(screen.getByRole('button', { name: 'Edit quantity of Coke' }))
+    await user.keyboard('1')
+    await user.keyboard('{F12}')
+
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(cokeQuantity()).toBe(1)
+
+    await user.click(screen.getByRole('button', { name: 'QR' }))
+
+    // 50% of the new ฿20.00 subtotal, not of the ฿60.00 before the edit.
+    expect(window.api.sales.complete).toHaveBeenCalledWith(
+      [{ productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 1 }],
+      'QR',
+      1000,
+      null,
+      null
+    )
+  })
+
+  it('in percent mode, F12 while the typed quantity is rejected does not open payment', async () => {
+    const user = await openCokeQuantity()
+    await user.keyboard('{Escape}')
+    await user.click(screen.getByRole('button', { name: 'Discount in percent' }))
+    await user.type(screen.getByLabelText('Discount (%)'), '50')
+
+    await user.click(screen.getByRole('button', { name: 'Edit quantity of Coke' }))
+    await user.keyboard('9')
+    await user.keyboard('{F12}')
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Only 5 of Coke in stock')
+    expect(cokeQuantity()).toBe(1)
+  })
+
+  it('the warning clears on the next scan', async () => {
+    const user = await openCokeQuantity()
+    await user.keyboard('9{Enter}')
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+
+    await user.keyboard('111{Enter}')
+
+    await waitFor(() => expect(cokeQuantity()).toBe(2))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('the warning clears after a quantity is saved', async () => {
+    const user = await openCokeQuantity()
+    await user.keyboard('9{Enter}')
+
+    await user.click(screen.getByRole('button', { name: 'Edit quantity of Coke' }))
+    await user.keyboard('2{Enter}')
+
+    expect(cokeQuantity()).toBe(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('the warning clears on Clear Cart', async () => {
+    const user = await openCokeQuantity()
+    await user.keyboard('9{Enter}')
+
+    await user.click(screen.getByRole('button', { name: 'Clear Cart' }))
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('disables the quantity button while the payment modal is open', async () => {
+    const user = await openCokeQuantity()
+    await user.keyboard('{Enter}')
+
+    await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
+    await screen.findByRole('dialog')
+
+    expect(
+      screen.getByRole('button', { name: 'Edit quantity of Coke', hidden: true })
+    ).toBeDisabled()
+  })
+})
+
 describe('PosPage percent discount', () => {
   // ฿19.99 so 12.5% (249.875 satang) exercises percentOf's half-up rounding.
   const odd: ProductRecord = { ...coke, id: 'o', barcode: '444', name: 'Odd', priceCents: 1999 }
@@ -812,15 +1544,16 @@ describe('PosPage percent discount', () => {
     discountCents: 0,
     memberId: null,
     memberDiscountCents: 0,
+    cashReceivedCents: null,
     createdAt: '2026-09-03T00:00:00.000Z',
     items: []
   }
 
   beforeEach(() => {
     useCartStore.setState({ items: [] })
-    useHeldCartsStore.setState({ heldCarts: [] })
     window.api = {
       dbHealth: vi.fn(),
+      heldCarts: fakeHeldCarts(),
       products: {
         list: vi.fn().mockResolvedValue([odd]),
         create: vi.fn(),
@@ -883,13 +1616,14 @@ describe('PosPage percent discount', () => {
     await user.type(screen.getByLabelText('Discount (%)'), '12.5')
 
     await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
-    await user.click(await screen.findByRole('button', { name: 'Cash' }))
+    await payCashExact(user)
 
     expect(window.api.sales.complete).toHaveBeenCalledWith(
       [{ productId: 'o', productName: 'Odd', unitPriceCents: 1999, quantity: 1 }],
       'CASH',
       Money.fromCents(1999).percentOf(12.5).cents,
-      null
+      null,
+      1749
     )
   })
 
@@ -965,7 +1699,7 @@ describe('PosPage percent discount', () => {
     await user.click(screen.getByRole('button', { name: 'Held Carts (1)' }))
     await user.click(await screen.findByRole('button', { name: 'Resume' }))
 
-    expect(screen.getByLabelText('Discount (%)')).toHaveValue(12.5)
+    expect(await screen.findByLabelText('Discount (%)')).toHaveValue(12.5)
     expect(screen.getByRole('button', { name: 'Discount in percent' })).toHaveAttribute(
       'aria-pressed',
       'true'
@@ -979,7 +1713,7 @@ describe('PosPage percent discount', () => {
     await user.type(screen.getByLabelText('Discount (%)'), '10')
 
     await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
-    await user.click(await screen.findByRole('button', { name: 'Cash' }))
+    await payCashExact(user)
     await waitFor(() => expect(screen.getByText('Cart is empty')).toBeInTheDocument())
 
     expect(screen.getByLabelText('Discount (Baht)')).toHaveValue(null)
@@ -1028,15 +1762,16 @@ describe('PosPage member', () => {
     discountCents: 0,
     memberId: 'm-1',
     memberDiscountCents: 500,
+    cashReceivedCents: null,
     createdAt: '2026-12-03T00:00:00.000Z',
     items: []
   }
 
   beforeEach(() => {
     useCartStore.setState({ items: [] })
-    useHeldCartsStore.setState({ heldCarts: [] })
     window.api = {
       dbHealth: vi.fn(),
+      heldCarts: fakeHeldCarts([{ id: somchai.id, name: somchai.name, phone: somchai.phone }]),
       products: {
         list: vi.fn().mockResolvedValue([rice]),
         create: vi.fn(),
@@ -1231,6 +1966,12 @@ describe('PosPage member', () => {
   })
 
   it('computes the member discount after the manual discount and sends the member id with the sale', async () => {
+    ;(window.api.sales.complete as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ...completedSale,
+      discountCents: 1000,
+      memberDiscountCents: 450,
+      totalCents: 8550
+    })
     const user = await renderWithRice()
     await findMember(user)
     await screen.findByText('Somchai (0812345678)')
@@ -1241,13 +1982,14 @@ describe('PosPage member', () => {
     expect(screen.getByLabelText('Cart total')).toHaveTextContent('฿85.50')
 
     await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
-    await user.click(await screen.findByRole('button', { name: 'Cash' }))
+    await payCashExact(user)
 
     expect(window.api.sales.complete).toHaveBeenCalledWith(
       [{ productId: 'r', productName: 'Rice', unitPriceCents: 10000, quantity: 1 }],
       'CASH',
       1000,
-      'm-1'
+      'm-1',
+      8550
     )
   })
 
@@ -1267,7 +2009,7 @@ describe('PosPage member', () => {
     await screen.findByText('Somchai (0812345678)')
 
     await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
-    await user.click(await screen.findByRole('button', { name: 'Cash' }))
+    await payCashExact(user)
 
     await waitFor(() => expect(screen.getByText('Cart is empty')).toBeInTheDocument())
     expect(screen.queryByText('Somchai (0812345678)')).not.toBeInTheDocument()
@@ -1284,7 +2026,7 @@ describe('PosPage member', () => {
     await screen.findByText('Somchai (0812345678)')
 
     await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
-    await user.click(await screen.findByRole('button', { name: 'Cash' }))
+    await payCashExact(user)
 
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent('Insufficient stock for Rice')
@@ -1310,6 +2052,46 @@ describe('PosPage member', () => {
     expect(screen.getByLabelText('Member phone')).toHaveValue('')
   })
 
+  it('holds the label, member, discount and cart lines', async () => {
+    const user = await renderWithRice()
+    await findMember(user)
+    await screen.findByText('Somchai (0812345678)')
+    await user.type(screen.getByLabelText('Discount (Baht)'), '10')
+
+    await user.click(screen.getByRole('button', { name: 'Hold' }))
+    await user.type(await screen.findByLabelText('Label (optional)'), 'Table 4')
+    await user.click(screen.getByRole('button', { name: 'Hold' }))
+
+    await waitFor(() => expect(screen.getByText('Cart is empty')).toBeInTheDocument())
+    expect(window.api.heldCarts.hold).toHaveBeenCalledWith({
+      label: 'Table 4',
+      memberId: 'm-1',
+      discount: { mode: 'BAHT', input: '10' },
+      items: [{ productId: 'r', quantity: 1, unitPriceCents: 10000 }]
+    })
+  })
+
+  it('a failed hold keeps the modal open with the message, and keeps the cart, discount and member', async () => {
+    ;(window.api.heldCarts.hold as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error("Error invoking remote method 'heldCarts:hold': Error: Disk full")
+    )
+    const user = await renderWithRice()
+    await findMember(user)
+    await screen.findByText('Somchai (0812345678)')
+    await user.type(screen.getByLabelText('Discount (Baht)'), '10')
+
+    await user.click(screen.getByRole('button', { name: 'Hold' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Hold' }))
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Disk full')
+    expect(within(dialog).getByRole('button', { name: 'Hold' })).toBeEnabled()
+    expect(screen.getByRole('cell', { name: 'Rice' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Discount (Baht)')).toHaveValue(10)
+    expect(screen.getByText('Somchai (0812345678)')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Held Carts (0)', hidden: true })).toBeInTheDocument()
+  })
+
   it('holds a cart with its member and restores the member on resume', async () => {
     const user = await renderWithRice()
     await findMember(user)
@@ -1321,27 +2103,26 @@ describe('PosPage member', () => {
     await waitFor(() => expect(screen.getByText('Cart is empty')).toBeInTheDocument())
 
     expect(screen.queryByText('Somchai (0812345678)')).not.toBeInTheDocument()
-    expect(useHeldCartsStore.getState().heldCarts[0].member).toEqual({
-      id: 'm-1',
-      name: 'Somchai',
-      phone: '0812345678'
-    })
+    expect(window.api.heldCarts.hold).toHaveBeenCalledWith(
+      expect.objectContaining({ memberId: 'm-1' })
+    )
 
     await user.click(screen.getByRole('button', { name: 'Held Carts (1)' }))
     await screen.findByRole('dialog')
     await user.click(screen.getByRole('button', { name: 'Resume' }))
 
-    expect(screen.getByText('Somchai (0812345678)')).toBeInTheDocument()
+    expect(await screen.findByText('Somchai (0812345678)')).toBeInTheDocument()
     expect(screen.getByLabelText('Member discount')).toHaveTextContent('−฿5.00')
     expect(screen.getByLabelText('Cart total')).toHaveTextContent('฿95.00')
 
     await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
-    await user.click(await screen.findByRole('button', { name: 'Cash' }))
+    await payCashExact(user)
     expect(window.api.sales.complete).toHaveBeenCalledWith(
       [{ productId: 'r', productName: 'Rice', unitPriceCents: 10000, quantity: 1 }],
       'CASH',
       0,
-      'm-1'
+      'm-1',
+      9500
     )
   })
 

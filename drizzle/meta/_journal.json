@@ -50,6 +50,20 @@
       "when": 1796284167530,
       "tag": "0006_low_the_spike",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796440737757,
+      "tag": "0007_yellow_young_avengers",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796441239780,
+      "tag": "0008_jittery_sleepwalker",
+      "breakpoints": true
     }
   ]
 }

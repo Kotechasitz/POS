@@ -1,0 +1,1 @@
+ALTER TABLE `sales` ADD `cash_received_cents` integer;

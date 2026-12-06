@@ -90,6 +90,7 @@ export function getSaleWithItems(
     memberDiscountCents: sale.memberDiscountCents,
     memberName,
     memberPhone,
+    cashReceivedCents: sale.cashReceivedCents,
     createdAt: sale.createdAt,
     items,
     ...(voidRecord ? { voidReason: voidRecord.reason, voidedAt: voidRecord.voidedAt } : {})
@@ -172,6 +173,7 @@ export function voidSale(db: BetterSQLite3Database, saleId: string, reason: stri
       discountCents: sale.discountCents,
       memberId: sale.memberId,
       memberDiscountCents: sale.memberDiscountCents,
+      cashReceivedCents: sale.cashReceivedCents,
       createdAt: sale.createdAt,
       items: items as SaleRecord['items'],
       voidReason: trimmedReason,

@@ -590,4 +590,123 @@ describe('completeSale', () => {
       expect(client.db.select().from(sales).all()).toHaveLength(0)
     })
   })
+
+  describe('cash received', () => {
+    function waterLine(stock = 5): SaleLineInput {
+      const water = createProduct(client.db, {
+        barcode: '444',
+        name: 'Water',
+        priceCents: 4000,
+        stock
+      })
+      return {
+        productId: water.id,
+        productName: water.name,
+        unitPriceCents: water.priceCents,
+        quantity: 1
+      }
+    }
+
+    it('records the cash received on a cash sale', () => {
+      const sale = completeSale(client.db, [waterLine()], 'CASH', 0, null, 10000)
+
+      expect(sale).toMatchObject({ totalCents: 4000, cashReceivedCents: 10000 })
+      const saved = client.db.select().from(sales).where(eq(sales.id, sale.id)).get()
+      expect(saved?.cashReceivedCents).toBe(10000)
+    })
+
+    it('records null when no cash received is given', () => {
+      const sale = completeSale(client.db, [waterLine()], 'CASH')
+
+      expect(sale.cashReceivedCents).toBeNull()
+      const saved = client.db.select().from(sales).where(eq(sales.id, sale.id)).get()
+      expect(saved?.cashReceivedCents).toBeNull()
+    })
+
+    it('rejects cash below the total after both discounts, rolling back the entire sale', () => {
+      const member = createMember(client.db, { phone: '0812345678', name: 'Somchai' })
+      const line = waterLine(4)
+      const ledgerBefore = ledgerSnapshot()
+
+      // ฿40.00 - ฿10.00 manual = 3000; 5% member discount = 150; total 2850
+      expect(() => completeSale(client.db, [line], 'CASH', 1000, member.id, 2849)).toThrow(
+        SaleValidationError
+      )
+
+      expect(client.db.select().from(sales).all()).toHaveLength(0)
+      expect(client.db.select().from(saleItems).all()).toHaveLength(0)
+      expect(ledgerSnapshot()).toEqual(ledgerBefore)
+      const after = client.db.select().from(products).where(eq(products.id, line.productId)).get()
+      expect(after?.stock).toBe(4)
+
+      const exact = completeSale(client.db, [line], 'CASH', 1000, member.id, 2850)
+      expect(exact).toMatchObject({ totalCents: 2850, cashReceivedCents: 2850 })
+    })
+
+    it('rejects cash received with a payment method other than cash', () => {
+      const line = waterLine()
+
+      expect(() => completeSale(client.db, [line], 'QR', 0, null, 10000)).toThrow(
+        SaleValidationError
+      )
+      expect(() => completeSale(client.db, [line], 'CARD', 0, null, 10000)).toThrow(
+        SaleValidationError
+      )
+      expect(client.db.select().from(sales).all()).toHaveLength(0)
+    })
+
+    it('rejects cash received that is not a non-negative whole number of satang', () => {
+      const line = waterLine()
+
+      for (const invalid of [-1, 1.5, '100' as unknown as number]) {
+        expect(() => completeSale(client.db, [line], 'CASH', 0, null, invalid)).toThrow(
+          SaleValidationError
+        )
+      }
+      expect(client.db.select().from(sales).all()).toHaveLength(0)
+    })
+
+    it('rejects cash received above the largest safe integer, leaving stock unchanged', () => {
+      const line = waterLine()
+
+      expect(() => completeSale(client.db, [line], 'CASH', 0, null, 2 ** 53)).toThrow(
+        SaleValidationError
+      )
+
+      expect(client.db.select().from(sales).all()).toHaveLength(0)
+      const after = client.db.select().from(products).where(eq(products.id, line.productId)).get()
+      expect(after?.stock).toBe(5)
+    })
+
+    it('leaves cash received empty on a sale made before the column existed', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pos-sale-legacy-'))
+      const migrations = path.resolve(__dirname, '../../../../drizzle')
+      const legacyMigrations = path.join(dir, 'drizzle-before')
+      fs.cpSync(migrations, legacyMigrations, { recursive: true })
+      const journalPath = path.join(legacyMigrations, 'meta', '_journal.json')
+      const journal = JSON.parse(fs.readFileSync(journalPath, 'utf-8')) as {
+        entries: { idx: number }[]
+      }
+      journal.entries = journal.entries.filter((entry) => entry.idx <= 7)
+      fs.writeFileSync(journalPath, JSON.stringify(journal))
+      const legacyFile = path.join(dir, 'legacy.db')
+
+      let legacy = createDbClient(legacyFile, legacyMigrations)
+      try {
+        // The old schema has no cash_received_cents, so the sale is written the way the old app did.
+        legacy.sqlite
+          .prepare("INSERT INTO sales (id, total_cents, created_at) VALUES ('old-sale', 4000, ?)")
+          .run(new Date().toISOString())
+        legacy.sqlite.close()
+
+        legacy = createDbClient(legacyFile, migrations)
+
+        const saved = legacy.db.select().from(sales).where(eq(sales.id, 'old-sale')).get()
+        expect(saved).toMatchObject({ totalCents: 4000, cashReceivedCents: null })
+      } finally {
+        legacy.sqlite.close()
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    })
+  })
 })

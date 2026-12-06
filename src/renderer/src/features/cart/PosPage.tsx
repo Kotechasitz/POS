@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useCartStore, cartTotalCents } from './cartStore'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCartStore, cartTotalCents, parseQuantity } from './cartStore'
 import { useBarcodeScan } from './useBarcodeScan'
 import { useCompleteSale } from './useCompleteSale'
 import CartTable from './CartTable'
 import ProductGrid from './ProductGrid'
 import PaymentMethodModal from './PaymentMethodModal'
-import { useHeldCartsStore, type CartMember, type DiscountMode } from './heldCartsStore'
+import { useHeldCarts, describeHeldCartChange } from './useHeldCarts'
+import type { CartMember, DiscountMode } from '../../../../shared/heldCart'
+import { toUserMessage } from '../../lib/ipcError'
 import HoldCartModal from './HoldCartModal'
 import HeldCartsModal from './HeldCartsModal'
 import MemberField from './MemberField'
@@ -16,11 +18,25 @@ import { MEMBER_DISCOUNT_PERCENT, memberDiscountCents } from '../../../../shared
 import type { PaymentMethod } from '../../../../shared/sale'
 import type { ProductRecord } from '../../../../shared/product'
 
+// A percent is turned into baht from the given subtotal; only the resulting
+// cents are sent with the sale. Null means the input is not a valid discount.
+function parseDiscount(mode: DiscountMode, input: string, subtotalCents: number): Money | null {
+  if (input.trim().length === 0) {
+    return Money.fromCents(0)
+  }
+  if (mode === 'BAHT') {
+    return Money.parseBaht(input)
+  }
+  const percent = Money.parsePercent(input)
+  return percent === null ? null : Money.fromCents(subtotalCents).percentOf(percent)
+}
+
 function PosPage(): React.JSX.Element {
   const items = useCartStore((state) => state.items)
   const incrementItem = useCartStore((state) => state.incrementItem)
   const decrementItem = useCartStore((state) => state.decrementItem)
   const removeItem = useCartStore((state) => state.removeItem)
+  const setQuantity = useCartStore((state) => state.setQuantity)
   const clear = useCartStore((state) => state.clear)
   const { inputRef, value, setValue, error, handleKeyDown, scan, clearError } = useBarcodeScan()
   const { products } = useProducts()
@@ -34,33 +50,39 @@ function PosPage(): React.JSX.Element {
   } = useCompleteSale()
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
   const [showPaymentModal, setShowPaymentModal] = useState(false)
-  const heldCarts = useHeldCartsStore((state) => state.heldCarts)
-  const holdCart = useHeldCartsStore((state) => state.hold)
-  const discardHeldCart = useHeldCartsStore((state) => state.discard)
+  const {
+    heldCarts,
+    loadError: heldCartsLoadError,
+    reload: reloadHeldCarts,
+    hold: holdCart,
+    resume: resumeHeldCart,
+    discard: discardHeldCart
+  } = useHeldCarts()
   const restoreItems = useCartStore((state) => state.restoreItems)
   const [showHoldModal, setShowHoldModal] = useState(false)
   const [showHeldCartsModal, setShowHeldCartsModal] = useState(false)
   const [heldCartsError, setHeldCartsError] = useState<string | null>(null)
+  const [holdError, setHoldError] = useState<string | null>(null)
+  // The ref blocks a second hold/resume/discard in the same tick (two Enters,
+  // two Resume clicks); the state disables the buttons.
+  const heldCartBusyRef = useRef(false)
+  const [heldCartBusy, setHeldCartBusy] = useState(false)
+  const [heldCartChanges, setHeldCartChanges] = useState<string[]>([])
   const [discountMode, setDiscountMode] = useState<DiscountMode>('BAHT')
   const [discountInput, setDiscountInput] = useState('')
   const [discountError, setDiscountError] = useState<string | null>(null)
   const [member, setMember] = useState<CartMember | null>(null)
   // Bumped to remount MemberField, dropping a half-typed phone or name.
   const [memberFieldKey, setMemberFieldKey] = useState(0)
+  const [quantityError, setQuantityError] = useState<string | null>(null)
+  // Set synchronously by a rejected quantity commit, so Finish Sale/F12 can
+  // tell that the blur it just caused was refused.
+  const quantityRejectedRef = useRef(false)
 
   const subtotalCents = cartTotalCents(items)
   const isPercentMode = discountMode === 'PERCENT'
   const discountPercent = isPercentMode ? Money.parsePercent(discountInput) : null
-  // A percent is turned into baht here, from the current subtotal; only the
-  // resulting cents are sent with the sale.
-  const parsedDiscount =
-    discountInput.trim().length === 0
-      ? Money.fromCents(0)
-      : !isPercentMode
-        ? Money.parseBaht(discountInput)
-        : discountPercent === null
-          ? null
-          : Money.fromCents(subtotalCents).percentOf(discountPercent)
+  const parsedDiscount = parseDiscount(discountMode, discountInput, subtotalCents)
   // Clamp for display only — the actual reject-if-too-large validation runs
   // on Finish Sale click, below. This just keeps the live Total display
   // from ever showing a negative number while the cashier is still typing.
@@ -69,13 +91,9 @@ function PosPage(): React.JSX.Element {
   const displayMemberDiscountCents = member
     ? memberDiscountCents(subtotalCents, displayDiscountCents)
     : 0
-  const totalCents = useMemo(
-    () =>
-      Money.fromCents(subtotalCents)
-        .subtract(Money.fromCents(displayDiscountCents))
-        .subtract(Money.fromCents(displayMemberDiscountCents)).cents,
-    [subtotalCents, displayDiscountCents, displayMemberDiscountCents]
-  )
+  const totalCents = Money.fromCents(subtotalCents)
+    .subtract(Money.fromCents(displayDiscountCents))
+    .subtract(Money.fromCents(displayMemberDiscountCents)).cents
 
   function handleBarcodeKeyDown(event: React.KeyboardEvent<HTMLInputElement>): void {
     if (event.key === 'Enter' && value.trim().length > 0) {
@@ -88,8 +106,33 @@ function PosPage(): React.JSX.Element {
       if (saleError) {
         clearSaleError()
       }
+      setQuantityError(null)
     }
     handleKeyDown(event)
+  }
+
+  function handleCommitQuantity(productId: string, input: string): boolean {
+    const item = useCartStore.getState().items.find((i) => i.productId === productId)
+    if (!item) {
+      return false
+    }
+    const quantity = parseQuantity(input)
+    const result = quantity === null ? null : setQuantity(productId, quantity)
+    if (result?.ok) {
+      setQuantityError(null)
+      return true
+    }
+    quantityRejectedRef.current = true
+    setQuantityError(
+      result?.reason === 'out-of-stock'
+        ? `Only ${item.stock} of ${item.name} in stock`
+        : `Quantity of ${item.name} must be a whole number from 1 to ${item.stock}`
+    )
+    return false
+  }
+
+  function handleQuantityDone(): void {
+    inputRef.current?.focus()
   }
 
   function resetDiscount(mode: DiscountMode = 'BAHT', input = ''): void {
@@ -126,13 +169,29 @@ function PosPage(): React.JSX.Element {
   function handleClearCart(): void {
     clear()
     clearSaleError()
+    setQuantityError(null)
+    setHeldCartChanges([])
     resetDiscount()
     resetMember()
   }
 
   const handleFinishSaleClick = useCallback((): void => {
+    // Blurring an open quantity field commits it (synchronously); stop here
+    // if that commit was refused, and check the discount against the saved cart.
+    quantityRejectedRef.current = false
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active.hasAttribute('data-quantity-input')) {
+      active.blur()
+    }
+    if (quantityRejectedRef.current) {
+      return
+    }
+    // The blur above may have just changed the cart, so both sides of the
+    // comparison come from the store, not from this render.
+    const freshSubtotalCents = cartTotalCents(useCartStore.getState().items)
+    const freshDiscount = parseDiscount(discountMode, discountInput, freshSubtotalCents)
     if (discountInput.trim().length > 0) {
-      if (!parsedDiscount) {
+      if (!freshDiscount) {
         setDiscountError(
           isPercentMode
             ? 'Discount must be a percentage between 0 and 100'
@@ -140,14 +199,14 @@ function PosPage(): React.JSX.Element {
         )
         return
       }
-      if (parsedDiscount.cents > subtotalCents) {
+      if (freshDiscount.cents > freshSubtotalCents) {
         setDiscountError('Discount cannot exceed the subtotal')
         return
       }
     }
     setDiscountError(null)
     setShowPaymentModal(true)
-  }, [discountInput, parsedDiscount, subtotalCents, isPercentMode])
+  }, [discountInput, discountMode, isPercentMode])
 
   useEffect(() => {
     let cancelled = false
@@ -238,14 +297,33 @@ function PosPage(): React.JSX.Element {
   }, [isAnyModalOpen, inputRef])
 
   async function handleSelectProductTile(product: ProductRecord): Promise<void> {
+    setSuccessMessage(null)
+    clearSaleError()
+    setQuantityError(null)
     await scan(product.barcode)
   }
 
-  async function handleSelectPaymentMethod(method: PaymentMethod): Promise<void> {
-    const sale = await completeSale(method, parsedDiscount?.cents ?? 0, member?.id ?? null)
+  async function handleSelectPaymentMethod(
+    method: PaymentMethod,
+    cashReceivedCents?: number
+  ): Promise<void> {
+    const sale = await completeSale(
+      method,
+      parsedDiscount?.cents ?? 0,
+      member?.id ?? null,
+      cashReceivedCents ?? null
+    )
     setShowPaymentModal(false)
     if (sale) {
-      setSuccessMessage(`Sale completed — ${Money.fromCents(sale.totalCents).format()}`)
+      const saleTotal = Money.fromCents(sale.totalCents)
+      // The main process rejects cash below the sale total, so this can't go negative.
+      const change =
+        cashReceivedCents === undefined
+          ? ''
+          : ` · Change ${Money.fromCents(cashReceivedCents).subtract(saleTotal).format()}`
+      setSuccessMessage(`Sale completed — ${saleTotal.format()}${change}`)
+      setQuantityError(null)
+      setHeldCartChanges([])
       resetDiscount()
       resetMember()
     }
@@ -255,16 +333,53 @@ function PosPage(): React.JSX.Element {
     setShowPaymentModal(false)
   }
 
+  // Runs one hold/resume/discard at a time; a second call while one is in
+  // flight is dropped.
+  async function runHeldCartAction(action: () => Promise<void>): Promise<void> {
+    if (heldCartBusyRef.current) {
+      return
+    }
+    heldCartBusyRef.current = true
+    setHeldCartBusy(true)
+    try {
+      await action()
+    } finally {
+      heldCartBusyRef.current = false
+      setHeldCartBusy(false)
+    }
+  }
+
   function handleHoldClick(): void {
+    setHoldError(null)
     setShowHoldModal(true)
   }
 
-  function handleHoldConfirm(label: string): void {
-    holdCart(items, label, { mode: discountMode, input: discountInput }, member)
-    clear()
-    resetDiscount()
-    resetMember()
-    setShowHoldModal(false)
+  // Save first; only a successful hold empties the cart.
+  async function handleHoldConfirm(label: string): Promise<void> {
+    await runHeldCartAction(async () => {
+      setHoldError(null)
+      try {
+        await holdCart({
+          label,
+          memberId: member?.id ?? null,
+          discount: { mode: discountMode, input: discountInput },
+          items: items.map(({ productId, quantity, unitPriceCents }) => ({
+            productId,
+            quantity,
+            unitPriceCents
+          }))
+        })
+      } catch (err) {
+        setHoldError(toUserMessage(err))
+        return
+      }
+      clear()
+      setQuantityError(null)
+      setHeldCartChanges([])
+      resetDiscount()
+      resetMember()
+      setShowHoldModal(false)
+    })
   }
 
   function handleHoldCancel(): void {
@@ -274,27 +389,51 @@ function PosPage(): React.JSX.Element {
   function handleShowHeldCarts(): void {
     setHeldCartsError(null)
     setShowHeldCartsModal(true)
+    void reloadHeldCarts()
   }
 
-  function handleResumeHeldCart(id: string): void {
+  async function handleResumeHeldCart(id: string): Promise<void> {
     if (items.length > 0) {
       setHeldCartsError('Finish, clear, or hold your current cart before resuming a held one.')
       return
     }
-    const held = heldCarts.find((heldCart) => heldCart.id === id)
-    if (!held) {
-      return
-    }
-    restoreItems(held.items)
-    resetDiscount(held.discount.mode, held.discount.input)
-    resetMember(held.member)
-    discardHeldCart(id)
-    setShowHeldCartsModal(false)
+    await runHeldCartAction(async () => {
+      setHeldCartsError(null)
+      setHeldCartChanges([])
+      try {
+        const result = await resumeHeldCart(id)
+        if (result.status === 'NOTHING_SELLABLE') {
+          const names = result.changes.map((change) => change.productName).join(', ')
+          setHeldCartsError(
+            `Nothing in this cart can be sold now (${names}). Discard it if you no longer need it.`
+          )
+          return
+        }
+        restoreItems(result.items)
+        resetDiscount(result.discount.mode, result.discount.input)
+        resetMember(result.member)
+        setHeldCartChanges(result.changes.map(describeHeldCartChange))
+        setSuccessMessage(null)
+        clearError()
+        clearSaleError()
+        setQuantityError(null)
+        setShowHeldCartsModal(false)
+      } catch (err) {
+        setHeldCartsError(toUserMessage(err))
+        void reloadHeldCarts()
+      }
+    })
   }
 
-  function handleDiscardHeldCart(id: string): void {
-    discardHeldCart(id)
-    setHeldCartsError(null)
+  async function handleDiscardHeldCart(id: string): Promise<void> {
+    await runHeldCartAction(async () => {
+      setHeldCartsError(null)
+      try {
+        await discardHeldCart(id)
+      } catch (err) {
+        setHeldCartsError(toUserMessage(err))
+      }
+    })
   }
 
   function handleCloseHeldCarts(): void {
@@ -320,9 +459,9 @@ function PosPage(): React.JSX.Element {
           />
         </div>
 
-        {(error || saleError || discountError) && !successMessage && (
+        {(quantityError || error || saleError || discountError) && !successMessage && (
           <p role="alert" className="alert alert-danger">
-            {error ?? saleError ?? discountError}
+            {quantityError ?? error ?? saleError ?? discountError}
           </p>
         )}
 
@@ -330,6 +469,15 @@ function PosPage(): React.JSX.Element {
           <p role="status" className="alert alert-success">
             {successMessage}
           </p>
+        )}
+
+        {heldCartChanges.length > 0 && (
+          <ul role="status" aria-label="Held cart changes" className="alert alert-warning">
+            {/* Replaced as a whole on each resume, never reordered; texts can repeat. */}
+            {heldCartChanges.map((change, index) => (
+              <li key={index}>{change}</li>
+            ))}
+          </ul>
         )}
 
         <ProductGrid
@@ -353,6 +501,8 @@ function PosPage(): React.JSX.Element {
             onIncrement={incrementItem}
             onDecrement={decrementItem}
             onRemove={removeItem}
+            onCommitQuantity={handleCommitQuantity}
+            onQuantityDone={handleQuantityDone}
             disabled={showPaymentModal}
           />
         </div>
@@ -473,6 +623,9 @@ function PosPage(): React.JSX.Element {
           <button
             type="button"
             className="btn btn-primary pos-finish-btn"
+            // Keep focus where it is so a click commits an open quantity field
+            // inside handleFinishSaleClick, the same way F12 does.
+            onMouseDown={(e) => e.preventDefault()}
             onClick={handleFinishSaleClick}
             disabled={items.length === 0 || completing}
           >
@@ -484,16 +637,25 @@ function PosPage(): React.JSX.Element {
       {showPaymentModal && (
         <PaymentMethodModal
           submitting={completing}
+          totalCents={totalCents}
           onSelect={handleSelectPaymentMethod}
           onCancel={handleCancelPaymentModal}
         />
       )}
 
-      {showHoldModal && <HoldCartModal onHold={handleHoldConfirm} onCancel={handleHoldCancel} />}
+      {showHoldModal && (
+        <HoldCartModal
+          onHold={handleHoldConfirm}
+          onCancel={handleHoldCancel}
+          saving={heldCartBusy}
+          error={holdError}
+        />
+      )}
       {showHeldCartsModal && (
         <HeldCartsModal
           heldCarts={heldCarts}
-          error={heldCartsError}
+          error={heldCartsError ?? heldCartsLoadError}
+          busy={heldCartBusy}
           onResume={handleResumeHeldCart}
           onDiscard={handleDiscardHeldCart}
           onClose={handleCloseHeldCarts}

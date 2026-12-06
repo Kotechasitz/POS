@@ -242,6 +242,26 @@ describe('getSaleWithItems', () => {
     })
   })
 
+  it('includes the cash received, null when none was recorded', () => {
+    const coke = createProduct(client.db, {
+      barcode: '111',
+      name: 'Coke',
+      priceCents: 2000,
+      stock: 50
+    })
+    const line = {
+      productId: coke.id,
+      productName: coke.name,
+      unitPriceCents: coke.priceCents,
+      quantity: 2
+    }
+    const cash = completeSale(client.db, [line], 'CASH', 0, null, 5000)
+    const qr = completeSale(client.db, [line], 'QR')
+
+    expect(getSaleWithItems(client.db, cash.id)?.cashReceivedCents).toBe(5000)
+    expect(getSaleWithItems(client.db, qr.id)?.cashReceivedCents).toBeNull()
+  })
+
   it('returns undefined for a sale id that does not exist', () => {
     expect(getSaleWithItems(client.db, 'does-not-exist')).toBeUndefined()
   })

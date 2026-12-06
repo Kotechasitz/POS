@@ -1,11 +1,12 @@
 import { useEffect } from 'react'
-import type { HeldCart } from './heldCartsStore'
+import type { HeldCartSummary } from '../../../../shared/heldCart'
 import { Money } from '../../../../shared/money'
-import { cartTotalCents } from './cartStore'
 
 export interface HeldCartsModalProps {
-  heldCarts: HeldCart[]
+  heldCarts: HeldCartSummary[]
   error: string | null
+  // A resume or discard is in flight.
+  busy: boolean
   onResume: (id: string) => void
   onDiscard: (id: string) => void
   onClose: () => void
@@ -14,22 +15,25 @@ export interface HeldCartsModalProps {
 function HeldCartsModal({
   heldCarts,
   error,
+  busy,
   onResume,
   onDiscard,
   onClose
 }: HeldCartsModalProps): React.JSX.Element {
+  // Not closable while busy: a resume that lands after the modal closed could
+  // replace a cart the cashier has started scanning into.
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent): void {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !busy) {
         onClose()
       }
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [onClose])
+  }, [onClose, busy])
 
   function handleBackdropClick(event: React.MouseEvent<HTMLDivElement>): void {
-    if (event.target === event.currentTarget) {
+    if (event.target === event.currentTarget && !busy) {
       onClose()
     }
   }
@@ -59,17 +63,22 @@ function HeldCartsModal({
                 <div className="held-cart-info">
                   <span className="held-cart-label">{held.label ?? 'Untitled'}</span>
                   <span className="held-cart-meta">
-                    {held.items.reduce((total, item) => total + item.quantity, 0)} item(s) —{' '}
-                    {Money.fromCents(cartTotalCents(held.items)).format()}
+                    {held.itemCount} item(s) — {Money.fromCents(held.totalCents).format()}
                   </span>
                 </div>
-                <button type="button" className="btn btn-primary" onClick={() => onResume(held.id)}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => onResume(held.id)}
+                  disabled={busy}
+                >
                   Resume
                 </button>
                 <button
                   type="button"
                   className="btn btn-secondary"
                   onClick={() => onDiscard(held.id)}
+                  disabled={busy}
                 >
                   Discard
                 </button>
@@ -79,7 +88,7 @@ function HeldCartsModal({
         )}
 
         <div className="modal-actions">
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
+          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>
             Close
           </button>
         </div>

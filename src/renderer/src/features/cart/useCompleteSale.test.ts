@@ -33,6 +33,7 @@ describe('useCompleteSale', () => {
       discountCents: 0,
       memberId: null,
       memberDiscountCents: 0,
+      cashReceivedCents: null,
       createdAt: '2026-09-03T00:00:00.000Z',
       items: [
         {
@@ -59,6 +60,7 @@ describe('useCompleteSale', () => {
       [{ productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 2 }],
       'CASH',
       0,
+      null,
       null
     )
     expect(returned).toEqual(sale)
@@ -76,6 +78,7 @@ describe('useCompleteSale', () => {
       discountCents: 500,
       memberId: null,
       memberDiscountCents: 0,
+      cashReceivedCents: null,
       createdAt: '2026-09-03T00:00:00.000Z',
       items: []
     }
@@ -91,6 +94,7 @@ describe('useCompleteSale', () => {
       [{ productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 2 }],
       'CASH',
       500,
+      null,
       null
     )
   })
@@ -105,6 +109,7 @@ describe('useCompleteSale', () => {
       discountCents: 0,
       memberId: 'm-1',
       memberDiscountCents: 200,
+      cashReceivedCents: null,
       createdAt: '2026-09-03T00:00:00.000Z',
       items: []
     }
@@ -120,8 +125,42 @@ describe('useCompleteSale', () => {
       [{ productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 2 }],
       'QR',
       0,
-      'm-1'
+      'm-1',
+      null
     )
+  })
+
+  it('sends the cash received through to window.api.sales.complete', async () => {
+    useCartStore.setState({ items: [coke] })
+    const sale: SaleRecord = {
+      id: 'sale-1',
+      totalCents: 4000,
+      status: 'COMPLETED',
+      paymentMethod: 'CASH',
+      discountCents: 0,
+      memberId: null,
+      memberDiscountCents: 0,
+      cashReceivedCents: 10000,
+      createdAt: '2026-09-03T00:00:00.000Z',
+      items: []
+    }
+    ;(window.api.sales.complete as ReturnType<typeof vi.fn>).mockResolvedValue(sale)
+
+    const { result } = renderHook(() => useCompleteSale())
+
+    let returned: SaleRecord | null = null
+    await act(async () => {
+      returned = await result.current.completeSale('CASH', 0, null, 10000)
+    })
+
+    expect(window.api.sales.complete).toHaveBeenCalledWith(
+      [{ productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 2 }],
+      'CASH',
+      0,
+      null,
+      10000
+    )
+    expect(returned).toEqual(sale)
   })
 
   it('does nothing and returns null when the cart is empty', async () => {
@@ -182,6 +221,7 @@ describe('useCompleteSale', () => {
       discountCents: 0,
       memberId: null,
       memberDiscountCents: 0,
+      cashReceivedCents: null,
       createdAt: '2026-09-03T00:00:00.000Z',
       items: []
     })

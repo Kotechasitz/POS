@@ -73,12 +73,30 @@ function validateMemberId(memberId: string | null): void {
   }
 }
 
+function validateCashReceivedCents(
+  cashReceivedCents: number | null,
+  paymentMethod: PaymentMethod
+): void {
+  if (cashReceivedCents === null) {
+    return
+  }
+  if (paymentMethod !== 'CASH') {
+    throw new SaleValidationError('Cash received can only be recorded on a cash sale')
+  }
+  if (!Number.isSafeInteger(cashReceivedCents) || cashReceivedCents < 0) {
+    throw new SaleValidationError(
+      `Cash received must be a non-negative integer number of satang, got ${String(cashReceivedCents)}`
+    )
+  }
+}
+
 export function completeSale(
   db: BetterSQLite3Database,
   items: SaleLineInput[],
   paymentMethod: PaymentMethod,
   discountCents: number = 0,
-  memberId: string | null = null
+  memberId: string | null = null,
+  cashReceivedCents: number | null = null
 ): SaleRecord {
   if (items.length === 0) {
     throw new EmptyCartError()
@@ -87,6 +105,7 @@ export function completeSale(
   validatePaymentMethod(paymentMethod)
   validateDiscountCents(discountCents)
   validateMemberId(memberId)
+  validateCashReceivedCents(cashReceivedCents, paymentMethod)
 
   // better-sqlite3 transactions are synchronous: this whole callback runs
   // inside one BEGIN/COMMIT, and throwing anywhere in it rolls everything
@@ -166,6 +185,12 @@ export function completeSale(
     const total = subtotal
       .subtract(Money.fromCents(discountCents))
       .subtract(Money.fromCents(memberDiscount))
+    // Like the discount check: throwing here rolls back the stock already deducted above.
+    if (cashReceivedCents !== null && cashReceivedCents < total.cents) {
+      throw new SaleValidationError(
+        `Cash received (${cashReceivedCents}) is less than the total (${total.cents})`
+      )
+    }
 
     tx.insert(sales)
       .values({
@@ -176,6 +201,7 @@ export function completeSale(
         discountCents,
         memberId,
         memberDiscountCents: memberDiscount,
+        cashReceivedCents,
         createdAt: now
       })
       .run()
@@ -192,6 +218,7 @@ export function completeSale(
       discountCents,
       memberId,
       memberDiscountCents: memberDiscount,
+      cashReceivedCents,
       createdAt: now,
       items: itemRecords
     }

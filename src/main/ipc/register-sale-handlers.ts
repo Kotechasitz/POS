@@ -11,9 +11,10 @@ export function registerSaleHandlers(db: BetterSQLite3Database): void {
       items: SaleLineInput[],
       paymentMethod: PaymentMethod,
       discountCents: number,
-      memberId?: string | null
+      memberId?: string | null,
+      cashReceivedCents?: number | null
     ): SaleRecord => {
-      return completeSale(db, items, paymentMethod, discountCents, memberId)
+      return completeSale(db, items, paymentMethod, discountCents, memberId, cashReceivedCents)
     }
   )
 }

@@ -16,6 +16,9 @@ describe('App', () => {
       sales: {
         complete: vi.fn()
       },
+      heldCarts: {
+        list: vi.fn().mockResolvedValue([])
+      },
       dashboard: {
         stats: vi.fn().mockResolvedValue({
           current: { salesCents: 0, orderCount: 0, unitsSold: 0, avgOrderValueCents: 0 },
@@ -81,9 +84,10 @@ describe('App', () => {
     expect(screen.queryByLabelText('Barcode')).not.toBeInTheDocument()
   })
 
-  it('shows the POS screen by default', () => {
+  it('shows the POS screen by default', async () => {
     render(<App />)
     expect(screen.getByLabelText('Barcode')).toBeInTheDocument()
+    await waitFor(() => expect(window.api.heldCarts.list).toHaveBeenCalled())
   })
 
   it('switches to the Products screen when its tab is clicked', async () => {

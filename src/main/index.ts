@@ -20,6 +20,7 @@ import { registerSaleHandlers } from './ipc/register-sale-handlers'
 import { registerDashboardHandlers } from './ipc/register-dashboard-handlers'
 import { registerSalesHistoryHandlers } from './ipc/register-sales-history-handlers'
 import { registerMemberHandlers } from './ipc/register-member-handlers'
+import { registerHeldCartHandlers } from './ipc/register-held-cart-handlers'
 import { registerImageHandlers } from './ipc/register-image-handlers'
 import { registerBackupHandlers } from './ipc/register-backup-handlers'
 import { installQuitBackup } from './backup/quit-backup'
@@ -151,6 +152,7 @@ app.whenReady().then(async () => {
   registerDashboardHandlers(dbClient.db)
   registerSalesHistoryHandlers(dbClient.db)
   registerMemberHandlers(dbClient.db)
+  registerHeldCartHandlers(dbClient.db)
   registerImageHandlers()
   const backupHandlers = registerBackupHandlers({
     sqlite: dbClient.sqlite,

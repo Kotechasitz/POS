@@ -13,6 +13,7 @@ import type { SaleListItem } from '../shared/salesHistory'
 import type { StockHistoryEntry } from '../shared/stockHistory'
 import type { BackupInfo, BackupStatus } from '../shared/backup'
 import type { MemberInput, MemberRecord } from '../shared/member'
+import type { HeldCartSummary, HoldCartInput, ResumeHeldCartResult } from '../shared/heldCart'
 
 declare global {
   interface Window {
@@ -37,7 +38,8 @@ declare global {
           items: SaleLineInput[],
           paymentMethod: PaymentMethod,
           discountCents: number,
-          memberId?: string | null
+          memberId?: string | null,
+          cashReceivedCents?: number | null
         ) => Promise<SaleRecord>
       }
       members: {
@@ -45,6 +47,12 @@ declare global {
         create: (input: MemberInput) => Promise<MemberRecord>
         update: (id: string, input: MemberInput) => Promise<MemberRecord>
         list: (search?: string) => Promise<MemberRecord[]>
+      }
+      heldCarts: {
+        list: () => Promise<HeldCartSummary[]>
+        hold: (input: HoldCartInput) => Promise<HeldCartSummary>
+        resume: (id: string) => Promise<ResumeHeldCartResult>
+        discard: (id: string) => Promise<void>
       }
       dashboard: {
         stats: (period: DashboardPeriod, referenceDateIso?: string) => Promise<DashboardStats>

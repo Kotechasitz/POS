@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import type { CartMember } from './heldCartsStore'
+import type { CartMember } from '../../../../shared/heldCart'
 import {
   MEMBER_DISCOUNT_PERCENT,
   normalizePhone,
