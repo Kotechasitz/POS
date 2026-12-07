@@ -34,8 +34,8 @@ export function listSales(db: BetterSQLite3Database): SaleListItem[] {
     .leftJoin(saleItems, eq(saleItems.saleId, sales.id))
     .leftJoin(members, eq(members.id, sales.memberId))
     .groupBy(sales.id)
-    // id pins the tie order of equal createdAt.
-    .orderBy(sales.createdAt, sales.id)
+    // billNumber pins the tie order of equal createdAt, so the later bill lists first after the reverse.
+    .orderBy(sales.createdAt, sales.billNumber)
     .all()
 
   // Reversed so the returned list is newest-first for display.

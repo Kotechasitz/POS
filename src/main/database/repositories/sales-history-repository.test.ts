@@ -92,6 +92,28 @@ describe('listSales', () => {
     expect(list[1]).toMatchObject({ id: first.id, billNumber: 1 })
   })
 
+  it('lists sales with the same createdAt by bill number, highest first', () => {
+    const coke = createProduct(client.db, {
+      barcode: '111',
+      name: 'Coke',
+      priceCents: 2000,
+      stock: 50
+    })
+    const line = {
+      productId: coke.id,
+      productName: coke.name,
+      unitPriceCents: coke.priceCents,
+      quantity: 1
+    }
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'))
+    const created = Array.from({ length: 5 }, () => completeSale(client.db, [line], 'CASH'))
+
+    const list = listSales(client.db)
+    expect(list.map((row) => row.billNumber)).toEqual([5, 4, 3, 2, 1])
+    expect(list.map((row) => row.id)).toEqual(created.map((sale) => sale.id).reverse())
+  })
+
   it('reports the correct item count per sale', () => {
     const coke = createProduct(client.db, {
       barcode: '111',
