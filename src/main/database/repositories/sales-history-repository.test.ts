@@ -75,9 +75,12 @@ describe('listSales', () => {
       priceCents: 2000,
       stock: 50
     })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'))
     const first = completeSale(client.db, [
       { productId: coke.id, productName: coke.name, unitPriceCents: coke.priceCents, quantity: 1 }
     ], 'CASH')
+    vi.setSystemTime(new Date('2026-01-01T00:00:01.000Z'))
     const second = completeSale(client.db, [
       { productId: coke.id, productName: coke.name, unitPriceCents: coke.priceCents, quantity: 2 }
     ], 'CASH')

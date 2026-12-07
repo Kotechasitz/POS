@@ -1,14 +1,24 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 
-const isMock = vi.hoisted(() => ({ dev: true }))
+// With is.dev = true, getProductImagesPath() is the real dev-product-images folder,
+// which the afterEach rmSync would wipe; route it to a unique temp userData dir instead.
+const testUserDataDir = path.join(
+  os.tmpdir(),
+  `pos-product-images-userdata-${Date.now()}-${process.pid}-${Math.random().toString(36).slice(2)}`
+)
+const isMock = vi.hoisted(() => ({ dev: false }))
 vi.mock('@electron-toolkit/utils', () => ({ is: isMock }))
-vi.mock('electron', () => ({ app: { getPath: vi.fn() } }))
+vi.mock('electron', () => ({ app: { getPath: vi.fn(() => testUserDataDir) } }))
 
 import { storeProductImage, deleteProductImage, UnsupportedImageTypeError } from './product-images'
 import { getProductImagesPath } from '../database/db-path'
+
+afterAll(() => {
+  fs.rmSync(testUserDataDir, { recursive: true, force: true })
+})
 
 describe('storeProductImage', () => {
   let sourceFile: string
