@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { eq, max } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
-import { members, products, sales, saleItems, stockTransactions } from '../schema'
+import { members, products, sales, saleItems } from '../schema'
 import type { SaleLineInput, SaleItemRecord, SaleRecord, PaymentMethod } from '../../../shared/sale'
 import { PAYMENT_METHODS } from '../../../shared/sale'
 import { Money } from '../../../shared/money'
 import { memberDiscountCents } from '../../../shared/member'
 import { ProductNotFoundError } from './product-repository'
 import { MemberNotFoundError } from './member-repository'
+import { changeStock } from './stock-ledger'
 
 export class SaleValidationError extends Error {
   constructor(message: string) {
@@ -139,25 +140,13 @@ export function completeSale(
       const lineTotalCents = lineTotal.cents
       subtotal = subtotal.add(lineTotal)
 
-      tx.update(products)
-        .set({ stock: product.stock - line.quantity, updatedAt: now })
-        .where(eq(products.id, line.productId))
-        .run()
-
-      // Negative quantity: this row records a deduction. Summing every
-      // stock_transactions row for a product reconstructs its net stock
-      // change from zero, so the sign must be consistent for future
-      // (Phase 5+) audit/reporting queries.
-      tx.insert(stockTransactions)
-        .values({
-          id: randomUUID(),
-          productId: line.productId,
-          type: 'SALE',
-          quantity: -line.quantity,
-          referenceId: saleId,
-          createdAt: now
-        })
-        .run()
+      changeStock(tx, {
+        productId: line.productId,
+        quantity: -line.quantity,
+        type: 'SALE',
+        referenceId: saleId,
+        now
+      })
 
       return {
         id: randomUUID(),

@@ -78,6 +78,13 @@
       "when": 1796553530102,
       "tag": "0010_funny_purple_man",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796624776505,
+      "tag": "0011_naive_the_fallen",
+      "breakpoints": true
     }
   ]
 }

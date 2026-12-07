@@ -13,7 +13,8 @@ const TYPE_LABELS: Record<StockTransactionType, string> = {
   SALE: 'Sale',
   VOID: 'Void',
   INITIAL: 'Initial stock',
-  ADJUST: 'Adjustment'
+  ADJUST: 'Adjustment',
+  REPACK: 'Repack'
 }
 
 type HistoryResult =

@@ -5,6 +5,8 @@ import ProductForm from './ProductForm'
 import { useCategories } from '../categories/useCategories'
 import CategoryManager from '../categories/CategoryManager'
 import StockHistoryModal from './StockHistoryModal'
+import RepackModal from './RepackModal'
+import { toUserMessage } from '../../lib/ipcError'
 import type {
   CreateProductInput,
   ProductRecord,
@@ -26,7 +28,8 @@ function SearchIcon(): React.JSX.Element {
 }
 
 function ProductsPage(): React.JSX.Element {
-  const { products, loading, error, query, setQuery, createProduct, updateProduct } = useProducts()
+  const { products, loading, error, query, setQuery, createProduct, updateProduct, repack } =
+    useProducts()
   const {
     categories,
     loading: categoriesLoading,
@@ -42,6 +45,11 @@ function ProductsPage(): React.JSX.Element {
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [historyProduct, setHistoryProduct] = useState<ProductRecord | null>(null)
+  const [repackTarget, setRepackTarget] = useState<{
+    product: ProductRecord
+    allProducts: ProductRecord[]
+  } | null>(null)
+  const [repackError, setRepackError] = useState<string | null>(null)
 
   // If the category currently selected in the filter gets deleted (from the
   // Category Manager modal, which shares this same categories list), treat
@@ -81,6 +89,17 @@ function ProductsPage(): React.JSX.Element {
 
   function handleCancel(): void {
     setShowForm(false)
+  }
+
+  // The page's list follows the search box; Into product must offer every product.
+  async function handleRepackClick(product: ProductRecord): Promise<void> {
+    setRepackError(null)
+    try {
+      const allProducts = await window.api.products.list()
+      setRepackTarget({ product, allProducts })
+    } catch (err) {
+      setRepackError(toUserMessage(err))
+    }
   }
 
   async function handleSubmit(input: CreateProductInput | UpdateProductInput): Promise<void> {
@@ -151,6 +170,11 @@ function ProductsPage(): React.JSX.Element {
             {error}
           </p>
         )}
+        {repackError && (
+          <p role="alert" className="alert alert-danger alert-inline">
+            {repackError}
+          </p>
+        )}
         {/* Wait on both loads before rendering rows: mounting as soon as
             products arrive (without waiting on categories) would render
             every categorized product's category cell blank — not the
@@ -160,6 +184,7 @@ function ProductsPage(): React.JSX.Element {
             products={filteredProducts}
             onEdit={handleEdit}
             onShowHistory={setHistoryProduct}
+            onRepack={handleRepackClick}
             categories={categories}
             query={query}
             categoryFilterActive={categoryFilterActive}
@@ -196,6 +221,16 @@ function ProductsPage(): React.JSX.Element {
           key={historyProduct.id}
           product={historyProduct}
           onClose={() => setHistoryProduct(null)}
+        />
+      )}
+
+      {repackTarget && (
+        <RepackModal
+          key={repackTarget.product.id}
+          product={repackTarget.product}
+          products={repackTarget.allProducts}
+          onRepack={repack}
+          onClose={() => setRepackTarget(null)}
         />
       )}
     </div>

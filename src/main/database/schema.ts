@@ -129,6 +129,18 @@ export const receiptSettings = sqliteTable('receipt_settings', {
   updatedAt: text('updated_at').notNull()
 })
 
+// One remembered unit product per bulk product; several bulk sizes may point at the same unit.
+export const productRepacks = sqliteTable('product_repacks', {
+  bulkProductId: text('bulk_product_id')
+    .primaryKey()
+    .references(() => products.id),
+  unitProductId: text('unit_product_id')
+    .notNull()
+    .references(() => products.id),
+  unitsPerBulk: integer('units_per_bulk').notNull(),
+  updatedAt: text('updated_at').notNull()
+})
+
 export const saleVoids = sqliteTable('sale_voids', {
   id: text('id').primaryKey(),
   saleId: text('sale_id')

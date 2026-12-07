@@ -11,6 +11,7 @@ import type {
 } from '../shared/dashboard'
 import type { SaleListItem } from '../shared/salesHistory'
 import type { StockHistoryEntry } from '../shared/stockHistory'
+import type { RepackInput, RepackLink, RepackResult } from '../shared/repack'
 import type { BackupInfo, BackupStatus } from '../shared/backup'
 import type { MemberInput, MemberRecord } from '../shared/member'
 import type { HeldCartSummary, HoldCartInput, ResumeHeldCartResult } from '../shared/heldCart'
@@ -33,6 +34,8 @@ declare global {
         update: (id: string, input: UpdateProductInput) => Promise<ProductRecord>
         getByBarcode: (barcode: string) => Promise<ProductRecord | null>
         stockHistory: (productId: string) => Promise<StockHistoryEntry[]>
+        getRepackLink: (bulkProductId: string) => Promise<RepackLink | null>
+        repack: (input: RepackInput) => Promise<RepackResult>
       }
       categories: {
         list: () => Promise<CategoryRecord[]>

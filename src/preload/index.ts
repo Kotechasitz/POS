@@ -12,6 +12,7 @@ import type {
 } from '../shared/dashboard'
 import type { SaleListItem } from '../shared/salesHistory'
 import type { StockHistoryEntry } from '../shared/stockHistory'
+import type { RepackInput, RepackLink, RepackResult } from '../shared/repack'
 import type { BackupInfo, BackupStatus } from '../shared/backup'
 import type { MemberInput, MemberRecord } from '../shared/member'
 import type { HeldCartSummary, HoldCartInput, ResumeHeldCartResult } from '../shared/heldCart'
@@ -35,7 +36,11 @@ const api = {
     getByBarcode: (barcode: string): Promise<ProductRecord | null> =>
       ipcRenderer.invoke('products:getByBarcode', barcode),
     stockHistory: (productId: string): Promise<StockHistoryEntry[]> =>
-      ipcRenderer.invoke('products:stockHistory', productId)
+      ipcRenderer.invoke('products:stockHistory', productId),
+    getRepackLink: (bulkProductId: string): Promise<RepackLink | null> =>
+      ipcRenderer.invoke('products:getRepackLink', bulkProductId),
+    repack: (input: RepackInput): Promise<RepackResult> =>
+      ipcRenderer.invoke('products:repack', input)
   },
   categories: {
     list: (): Promise<CategoryRecord[]> => ipcRenderer.invoke('categories:list'),

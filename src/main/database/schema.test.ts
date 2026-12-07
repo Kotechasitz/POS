@@ -22,6 +22,7 @@ describe('database schema', () => {
       'categories',
       'held_carts',
       'members',
+      'product_repacks',
       'products',
       'receipt_settings',
       'sale_items',

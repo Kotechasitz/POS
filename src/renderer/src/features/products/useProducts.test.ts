@@ -78,4 +78,58 @@ describe('useProducts', () => {
     })
     expect(window.api.products.list).toHaveBeenCalledTimes(2)
   })
+
+  describe('repack', () => {
+    const input = {
+      bulkProductId: '1',
+      unitProductId: '2',
+      unitsPerBulk: 10,
+      bulkQuantity: 1,
+      unitQuantity: 10
+    }
+
+    it('calls the API, reloads with the current query and shows the new stock', async () => {
+      const repacked = { ...sampleProduct, stock: 4 }
+      const repackApi = vi.fn().mockResolvedValue({ bulk: repacked, unit: sampleProduct })
+      window.api.products.repack = repackApi
+      const { result } = renderHook(() => useProducts())
+      await waitFor(() => expect(result.current.loading).toBe(false))
+      act(() => {
+        result.current.setQuery('wat')
+      })
+      await waitFor(() => expect(window.api.products.list).toHaveBeenLastCalledWith('wat'))
+      await waitFor(() => expect(result.current.loading).toBe(false))
+      ;(window.api.products.list as ReturnType<typeof vi.fn>).mockResolvedValue([repacked])
+
+      let returned: unknown
+      await act(async () => {
+        returned = await result.current.repack(input)
+      })
+
+      expect(repackApi).toHaveBeenCalledWith(input)
+      expect(returned).toEqual({ bulk: repacked, unit: sampleProduct })
+      expect(window.api.products.list).toHaveBeenCalledTimes(3)
+      expect(window.api.products.list).toHaveBeenLastCalledWith('wat')
+      expect(result.current.products).toEqual([repacked])
+    })
+
+    it('rethrows a clean message and does not reload when the API rejects', async () => {
+      window.api.products.repack = vi
+        .fn()
+        .mockRejectedValue(
+          new Error(
+            "Error invoking remote method 'products:repack': RepackValidationError: Bags opened must be a whole number of 1 or more, got 0"
+          )
+        )
+      const { result } = renderHook(() => useProducts())
+      await waitFor(() => expect(result.current.loading).toBe(false))
+
+      await act(async () => {
+        await expect(result.current.repack(input)).rejects.toThrow(
+          /^Bags opened must be a whole number of 1 or more, got 0$/
+        )
+      })
+      expect(window.api.products.list).toHaveBeenCalledTimes(1)
+    })
+  })
 })

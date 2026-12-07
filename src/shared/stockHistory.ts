@@ -1,4 +1,4 @@
-export type StockTransactionType = 'SALE' | 'VOID' | 'INITIAL' | 'ADJUST'
+export type StockTransactionType = 'SALE' | 'VOID' | 'INITIAL' | 'ADJUST' | 'REPACK'
 
 export interface StockHistoryEntry {
   id: string

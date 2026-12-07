@@ -6,6 +6,7 @@ export interface ProductListProps {
   products: ProductRecord[]
   onEdit: (product: ProductRecord) => void
   onShowHistory: (product: ProductRecord) => void
+  onRepack: (product: ProductRecord) => void
   categories: CategoryRecord[]
   query?: string
   categoryFilterActive?: boolean
@@ -29,6 +30,7 @@ function ProductList({
   products,
   onEdit,
   onShowHistory,
+  onRepack,
   categories,
   query,
   categoryFilterActive
@@ -108,6 +110,16 @@ function ProductList({
               >
                 History
               </button>
+              {product.isActive && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => onRepack(product)}
+                  aria-label={`Repack ${product.name}`}
+                >
+                  Repack
+                </button>
+              )}
             </td>
           </tr>
         ))}

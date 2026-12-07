@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { eq, inArray, sql } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
-import { sales, saleItems, saleVoids, products, stockTransactions, members } from '../schema'
+import { sales, saleItems, saleVoids, products, members } from '../schema'
 import type { SaleListItem } from '../../../shared/salesHistory'
 import type { SaleRecord, PaymentMethod, SaleStatus } from '../../../shared/sale'
 import { SaleValidationError } from './sale-repository'
 import { ProductNotFoundError } from './product-repository'
+import { changeStock } from './stock-ledger'
 
 // Every row has a number after migration 0009, so a missing one is a broken database, not a value to show.
 function requireBillNumber(sale: { id: string; billNumber: number | null }): number {
@@ -155,24 +156,13 @@ export function voidSale(db: BetterSQLite3Database, saleId: string, reason: stri
         throw new ProductNotFoundError(item.productId)
       }
 
-      tx.update(products)
-        .set({ stock: product.stock + item.quantity, updatedAt: now })
-        .where(eq(products.id, item.productId))
-        .run()
-
-      // Positive quantity: this row records a return, the mirror image of
-      // completeSale's negative SALE rows — the sign is what keeps
-      // SUM(quantity) meaningful as a running stock reconstruction.
-      tx.insert(stockTransactions)
-        .values({
-          id: randomUUID(),
-          productId: item.productId,
-          type: 'VOID',
-          quantity: item.quantity,
-          referenceId: saleId,
-          createdAt: now
-        })
-        .run()
+      changeStock(tx, {
+        productId: item.productId,
+        quantity: item.quantity,
+        type: 'VOID',
+        referenceId: saleId,
+        now
+      })
     })
 
     tx.update(sales).set({ status: 'VOID' }).where(eq(sales.id, saleId)).run()

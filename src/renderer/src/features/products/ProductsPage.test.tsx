@@ -355,6 +355,86 @@ describe('ProductsPage', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
+  describe('Repack', () => {
+    const stockCellOf = (name: string): string | null | undefined =>
+      screen.getByRole('cell', { name }).closest('tr')?.querySelector('.cell-stock')?.textContent
+
+    it('offers every active product as Into product, even while the search narrows the table', async () => {
+      const user = userEvent.setup()
+      ;(window.api.products.list as ReturnType<typeof vi.fn>).mockImplementation((query?: string) =>
+        Promise.resolve(query ? [existing] : [existing, secondExisting])
+      )
+      window.api.products.getRepackLink = vi.fn().mockResolvedValue(null)
+      render(<ProductsPage />)
+      await waitFor(() => expect(screen.getByText('Chips')).toBeInTheDocument())
+
+      await user.type(screen.getByLabelText('Search products'), 'wat')
+      await waitFor(() => expect(screen.queryByText('Chips')).not.toBeInTheDocument())
+      await user.click(await screen.findByRole('button', { name: 'Repack Water' }))
+
+      const dialog = await screen.findByRole('dialog', { name: 'Repack — Water (stock 5)' })
+      expect(window.api.products.list).toHaveBeenLastCalledWith()
+      expect(within(dialog).getByRole('option', { name: 'Chips' })).toBeInTheDocument()
+      expect(within(dialog).queryByRole('option', { name: 'Water' })).not.toBeInTheDocument()
+    })
+
+    it('repacks, closes the dialog and shows the new stock in the table', async () => {
+      const user = userEvent.setup()
+      let rows = [existing, secondExisting]
+      ;(window.api.products.list as ReturnType<typeof vi.fn>).mockImplementation(() =>
+        Promise.resolve(rows)
+      )
+      window.api.products.getRepackLink = vi.fn().mockResolvedValue({
+        bulkProductId: '1',
+        unitProductId: '2',
+        unitsPerBulk: 10,
+        updatedAt: ''
+      })
+      const repack = vi.fn(() => {
+        rows = [
+          { ...existing, stock: 4 },
+          { ...secondExisting, stock: 30 }
+        ]
+        return Promise.resolve({ bulk: rows[0], unit: rows[1] })
+      })
+      window.api.products.repack = repack
+      render(<ProductsPage />)
+      await waitFor(() => expect(screen.getByText('Chips')).toBeInTheDocument())
+      expect(stockCellOf('Water')).toBe('5')
+
+      await user.click(screen.getByRole('button', { name: 'Repack Water' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Repack — Water (stock 5)' })
+      await waitFor(() => expect(within(dialog).getByLabelText('Into product')).toHaveValue('2'))
+      await user.click(within(dialog).getByRole('button', { name: 'Repack' }))
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(repack).toHaveBeenCalledWith({
+        bulkProductId: '1',
+        unitProductId: '2',
+        unitsPerBulk: 10,
+        bulkQuantity: 1,
+        unitQuantity: 10
+      })
+      await waitFor(() => expect(stockCellOf('Water')).toBe('4'))
+      expect(stockCellOf('Chips')).toBe('30')
+    })
+
+    it('shows an error and opens no dialog when the product list fails to load', async () => {
+      const user = userEvent.setup()
+      render(<ProductsPage />)
+      await waitFor(() => expect(screen.getByText('Water')).toBeInTheDocument())
+      ;(window.api.products.list as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+        new Error("Error invoking remote method 'products:list': Error: Database is locked")
+      )
+
+      await user.click(screen.getByRole('button', { name: 'Repack Water' }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Database is locked')
+      expect(screen.getByRole('alert')).not.toHaveTextContent('invoking remote method')
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
+  })
+
   it("never shows one product's slow history under another product's History", async () => {
     const user = userEvent.setup()
     ;(window.api.products.list as ReturnType<typeof vi.fn>).mockResolvedValue([

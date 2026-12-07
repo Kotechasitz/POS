@@ -7,8 +7,10 @@ import {
   getProductByBarcode
 } from '../database/repositories/product-repository'
 import { getStockHistory } from '../database/repositories/stock-history-repository'
+import { getRepackLink, repackProduct } from '../database/repositories/repack-repository'
 import type { CreateProductInput, ProductRecord, UpdateProductInput } from '../../shared/product'
 import type { StockHistoryEntry } from '../../shared/stockHistory'
+import type { RepackInput, RepackLink, RepackResult } from '../../shared/repack'
 
 export function registerProductHandlers(db: BetterSQLite3Database): void {
   ipcMain.handle('products:list', (_event, query?: string): ProductRecord[] => {
@@ -32,5 +34,20 @@ export function registerProductHandlers(db: BetterSQLite3Database): void {
       throw new Error(`Invalid product id: ${String(productId)}`)
     }
     return getStockHistory(db, productId)
+  })
+
+  ipcMain.handle('products:getRepackLink', (_event, bulkProductId: unknown): RepackLink | null => {
+    if (typeof bulkProductId !== 'string' || bulkProductId.trim().length === 0) {
+      throw new Error(`Invalid product id: ${String(bulkProductId)}`)
+    }
+    return getRepackLink(db, bulkProductId)
+  })
+
+  // repackProduct checks every field itself; only the object shape is checked here.
+  ipcMain.handle('products:repack', (_event, input: unknown): RepackResult => {
+    if (typeof input !== 'object' || input === null) {
+      throw new Error('Invalid repack input')
+    }
+    return repackProduct(db, input as RepackInput)
   })
 }

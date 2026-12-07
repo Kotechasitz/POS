@@ -97,6 +97,19 @@ describe('StockHistoryModal', () => {
     ])
   })
 
+  it('labels a repack row as Repack with no bill number', async () => {
+    stockHistory.mockResolvedValue([entry({ id: 'h1', type: 'REPACK', quantity: -1 })])
+    render(<StockHistoryModal product={coke} onClose={vi.fn()} />)
+
+    const row = (await screen.findByRole('cell', { name: 'Repack' })).closest('tr') as HTMLElement
+    expect(
+      within(row)
+        .getAllByRole('cell')
+        .slice(1)
+        .map((cell) => cell.textContent)
+    ).toEqual(['Repack', '-1', '—'])
+  })
+
   it('shows a user-facing error when loading fails', async () => {
     stockHistory.mockRejectedValue(
       new Error("Error invoking remote method 'products:stockHistory': Error: Database is locked")

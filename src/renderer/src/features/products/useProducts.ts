@@ -4,6 +4,7 @@ import type {
   ProductRecord,
   UpdateProductInput
 } from '../../../../shared/product'
+import type { RepackInput, RepackResult } from '../../../../shared/repack'
 import { toUserMessage } from '../../lib/ipcError'
 
 export interface UseProductsResult {
@@ -14,6 +15,7 @@ export interface UseProductsResult {
   setQuery: (query: string) => void
   createProduct: (input: CreateProductInput) => Promise<ProductRecord>
   updateProduct: (id: string, input: UpdateProductInput) => Promise<ProductRecord>
+  repack: (input: RepackInput) => Promise<RepackResult>
 }
 
 export function useProducts(): UseProductsResult {
@@ -82,5 +84,19 @@ export function useProducts(): UseProductsResult {
     [query, reload]
   )
 
-  return { products, loading, error, query, setQuery, createProduct, updateProduct }
+  const repack = useCallback(
+    async (input: RepackInput): Promise<RepackResult> => {
+      let result: RepackResult
+      try {
+        result = await window.api.products.repack(input)
+      } catch (err) {
+        throw new Error(toUserMessage(err))
+      }
+      await reload(query, { current: false })
+      return result
+    },
+    [query, reload]
+  )
+
+  return { products, loading, error, query, setQuery, createProduct, updateProduct, repack }
 }

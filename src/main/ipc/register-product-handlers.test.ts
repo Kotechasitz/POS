@@ -41,6 +41,59 @@ describe('registerProductHandlers', () => {
     expect(handlers.has('products:update')).toBe(true)
     expect(handlers.has('products:getByBarcode')).toBe(true)
     expect(handlers.has('products:stockHistory')).toBe(true)
+    expect(handlers.has('products:getRepackLink')).toBe(true)
+    expect(handlers.has('products:repack')).toBe(true)
+  })
+
+  it('products:repack moves stock and products:getRepackLink returns the remembered pair', () => {
+    const createHandler = handlers.get('products:create')!
+    const bulk = createHandler({}, { barcode: '10', name: 'Bulk', priceCents: 100, stock: 4 }) as {
+      id: string
+    }
+    const unit = createHandler({}, { barcode: '11', name: 'Unit', priceCents: 10, stock: 2 }) as {
+      id: string
+    }
+
+    expect(handlers.get('products:getRepackLink')!({}, bulk.id)).toBeNull()
+    const result = handlers.get('products:repack')!(
+      {},
+      {
+        bulkProductId: bulk.id,
+        unitProductId: unit.id,
+        unitsPerBulk: 10,
+        bulkQuantity: 1,
+        unitQuantity: 10
+      }
+    )
+
+    expect(result).toMatchObject({ bulk: { stock: 3 }, unit: { stock: 12 } })
+    expect(handlers.get('products:getRepackLink')!({}, bulk.id)).toMatchObject({
+      unitProductId: unit.id,
+      unitsPerBulk: 10
+    })
+  })
+
+  it('products:getRepackLink rejects a product id that is not a non-blank string', () => {
+    const linkHandler = handlers.get('products:getRepackLink')!
+
+    for (const invalid of [undefined, null, 5, {}, '', '   ']) {
+      expect(() => linkHandler({}, invalid)).toThrow('Invalid product id')
+    }
+  })
+
+  it('products:repack rejects missing or incomplete input without changing stock', () => {
+    const created = handlers.get('products:create')!(
+      {},
+      { barcode: '12', name: 'Bulk', priceCents: 100, stock: 4 }
+    ) as { id: string }
+    const repackHandler = handlers.get('products:repack')!
+
+    const incomplete = { bulkProductId: created.id, bulkQuantity: 1 }
+    for (const invalid of [undefined, null, 5, 'x', incomplete]) {
+      expect(() => repackHandler({}, invalid)).toThrow()
+    }
+    const list = handlers.get('products:list')!({}, undefined) as { stock: number }[]
+    expect(list.map((product) => product.stock)).toEqual([4])
   })
 
   it("products:stockHistory returns a product's stock changes, newest first", () => {

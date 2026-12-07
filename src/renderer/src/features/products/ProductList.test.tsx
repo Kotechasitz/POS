@@ -47,7 +47,7 @@ const productWithCategory: ProductRecord = {
   updatedAt: ''
 }
 
-const noopHandlers = { onEdit: vi.fn(), onShowHistory: vi.fn() }
+const noopHandlers = { onEdit: vi.fn(), onShowHistory: vi.fn(), onRepack: vi.fn() }
 
 describe('ProductList', () => {
   it('renders a row per product with formatted price and status', () => {
@@ -76,7 +76,13 @@ describe('ProductList', () => {
     const user = userEvent.setup()
     const onEdit = vi.fn()
     render(
-      <ProductList products={products} onEdit={onEdit} onShowHistory={vi.fn()} categories={[]} />
+      <ProductList
+        products={products}
+        onEdit={onEdit}
+        onShowHistory={vi.fn()}
+        onRepack={vi.fn()}
+        categories={[]}
+      />
     )
 
     await user.click(screen.getAllByRole('button', { name: 'Edit' })[0])
@@ -93,6 +99,7 @@ describe('ProductList', () => {
         products={products}
         onEdit={onEdit}
         onShowHistory={onShowHistory}
+        onRepack={vi.fn()}
         categories={[]}
       />
     )
@@ -102,6 +109,26 @@ describe('ProductList', () => {
     expect(onShowHistory).toHaveBeenCalledWith(products[1])
     expect(onShowHistory).toHaveBeenCalledTimes(1)
     expect(onEdit).not.toHaveBeenCalled()
+  })
+
+  it('shows Repack only on active rows and calls onRepack with that product', async () => {
+    const user = userEvent.setup()
+    const onRepack = vi.fn()
+    render(
+      <ProductList
+        products={products}
+        onEdit={vi.fn()}
+        onShowHistory={vi.fn()}
+        onRepack={onRepack}
+        categories={[]}
+      />
+    )
+
+    expect(screen.queryByRole('button', { name: 'Repack Water' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Repack Coca Cola' }))
+
+    expect(onRepack).toHaveBeenCalledWith(products[0])
+    expect(onRepack).toHaveBeenCalledTimes(1)
   })
 
   it('shows the category name for a product with a category assigned', () => {
