@@ -6,6 +6,7 @@ import { useCategories } from '../categories/useCategories'
 import CategoryManager from '../categories/CategoryManager'
 import StockHistoryModal from './StockHistoryModal'
 import RepackModal from './RepackModal'
+import ReceiveModal from './ReceiveModal'
 import { toUserMessage } from '../../lib/ipcError'
 import type {
   CreateProductInput,
@@ -28,8 +29,17 @@ function SearchIcon(): React.JSX.Element {
 }
 
 function ProductsPage(): React.JSX.Element {
-  const { products, loading, error, query, setQuery, createProduct, updateProduct, repack } =
-    useProducts()
+  const {
+    products,
+    loading,
+    error,
+    query,
+    setQuery,
+    createProduct,
+    updateProduct,
+    repack,
+    receive
+  } = useProducts()
   const {
     categories,
     loading: categoriesLoading,
@@ -50,6 +60,7 @@ function ProductsPage(): React.JSX.Element {
     allProducts: ProductRecord[]
   } | null>(null)
   const [repackError, setRepackError] = useState<string | null>(null)
+  const [receiveProduct, setReceiveProduct] = useState<ProductRecord | null>(null)
 
   // If the category currently selected in the filter gets deleted (from the
   // Category Manager modal, which shares this same categories list), treat
@@ -185,6 +196,7 @@ function ProductsPage(): React.JSX.Element {
             onEdit={handleEdit}
             onShowHistory={setHistoryProduct}
             onRepack={handleRepackClick}
+            onReceive={setReceiveProduct}
             categories={categories}
             query={query}
             categoryFilterActive={categoryFilterActive}
@@ -231,6 +243,15 @@ function ProductsPage(): React.JSX.Element {
           products={repackTarget.allProducts}
           onRepack={repack}
           onClose={() => setRepackTarget(null)}
+        />
+      )}
+
+      {receiveProduct && (
+        <ReceiveModal
+          key={receiveProduct.id}
+          product={receiveProduct}
+          onReceive={receive}
+          onClose={() => setReceiveProduct(null)}
         />
       )}
     </div>

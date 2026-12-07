@@ -79,6 +79,62 @@ describe('useProducts', () => {
     expect(window.api.products.list).toHaveBeenCalledTimes(2)
   })
 
+  describe('receive', () => {
+    const input = {
+      productId: '1',
+      quantity: 10,
+      expiryDate: '2027-01-31',
+      lotNumber: 'L-1',
+      unitCostCents: 1250
+    }
+
+    it('calls the API, reloads with the current query and shows the new stock', async () => {
+      const received = { ...sampleProduct, stock: 15 }
+      const receiveApi = vi.fn().mockResolvedValue(received)
+      window.api.receiving = { receive: receiveApi } as unknown as Window['api']['receiving']
+      const { result } = renderHook(() => useProducts())
+      await waitFor(() => expect(result.current.loading).toBe(false))
+      act(() => {
+        result.current.setQuery('wat')
+      })
+      await waitFor(() => expect(window.api.products.list).toHaveBeenLastCalledWith('wat'))
+      await waitFor(() => expect(result.current.loading).toBe(false))
+      ;(window.api.products.list as ReturnType<typeof vi.fn>).mockResolvedValue([received])
+
+      let returned: unknown
+      await act(async () => {
+        returned = await result.current.receive(input)
+      })
+
+      expect(receiveApi).toHaveBeenCalledWith(input)
+      expect(returned).toEqual(received)
+      expect(window.api.products.list).toHaveBeenCalledTimes(3)
+      expect(window.api.products.list).toHaveBeenLastCalledWith('wat')
+      expect(result.current.products).toEqual([received])
+    })
+
+    it('rethrows a clean message and does not reload when the API rejects', async () => {
+      window.api.receiving = {
+        receive: vi
+          .fn()
+          .mockRejectedValue(
+            new Error(
+              "Error invoking remote method 'receiving:receive': ReceivingValidationError: Promo: Cat Food is inactive and cannot be received"
+            )
+          )
+      } as unknown as Window['api']['receiving']
+      const { result } = renderHook(() => useProducts())
+      await waitFor(() => expect(result.current.loading).toBe(false))
+
+      await act(async () => {
+        await expect(result.current.receive(input)).rejects.toThrow(
+          /^Promo: Cat Food is inactive and cannot be received$/
+        )
+      })
+      expect(window.api.products.list).toHaveBeenCalledTimes(1)
+    })
+  })
+
   describe('repack', () => {
     const input = {
       bulkProductId: '1',

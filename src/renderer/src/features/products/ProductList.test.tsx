@@ -47,7 +47,12 @@ const productWithCategory: ProductRecord = {
   updatedAt: ''
 }
 
-const noopHandlers = { onEdit: vi.fn(), onShowHistory: vi.fn(), onRepack: vi.fn() }
+const noopHandlers = {
+  onEdit: vi.fn(),
+  onShowHistory: vi.fn(),
+  onRepack: vi.fn(),
+  onReceive: vi.fn()
+}
 
 describe('ProductList', () => {
   it('renders a row per product with formatted price and status', () => {
@@ -81,6 +86,7 @@ describe('ProductList', () => {
         onEdit={onEdit}
         onShowHistory={vi.fn()}
         onRepack={vi.fn()}
+        onReceive={vi.fn()}
         categories={[]}
       />
     )
@@ -100,6 +106,7 @@ describe('ProductList', () => {
         onEdit={onEdit}
         onShowHistory={onShowHistory}
         onRepack={vi.fn()}
+        onReceive={vi.fn()}
         categories={[]}
       />
     )
@@ -120,6 +127,7 @@ describe('ProductList', () => {
         onEdit={vi.fn()}
         onShowHistory={vi.fn()}
         onRepack={onRepack}
+        onReceive={vi.fn()}
         categories={[]}
       />
     )
@@ -129,6 +137,29 @@ describe('ProductList', () => {
 
     expect(onRepack).toHaveBeenCalledWith(products[0])
     expect(onRepack).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows Receive only on active rows and calls onReceive with that product', async () => {
+    const user = userEvent.setup()
+    const onReceive = vi.fn()
+    const onRepack = vi.fn()
+    render(
+      <ProductList
+        products={products}
+        onEdit={vi.fn()}
+        onShowHistory={vi.fn()}
+        onRepack={onRepack}
+        onReceive={onReceive}
+        categories={[]}
+      />
+    )
+
+    expect(screen.queryByRole('button', { name: 'Receive Water' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Receive Coca Cola' }))
+
+    expect(onReceive).toHaveBeenCalledWith(products[0])
+    expect(onReceive).toHaveBeenCalledTimes(1)
+    expect(onRepack).not.toHaveBeenCalled()
   })
 
   it('shows the category name for a product with a category assigned', () => {

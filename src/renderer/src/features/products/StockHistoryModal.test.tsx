@@ -5,6 +5,7 @@ import StockHistoryModal from './StockHistoryModal'
 import { formatDateTime } from '../../lib/formatDate'
 import type { ProductRecord } from '../../../../shared/product'
 import type { StockHistoryEntry } from '../../../../shared/stockHistory'
+import type { ReceiptDetails } from '../../../../shared/receiving'
 
 const coke: ProductRecord = {
   id: 'p1',
@@ -28,6 +29,7 @@ function entry(overrides: Partial<StockHistoryEntry>): StockHistoryEntry {
     createdAt: '2026-09-03T10:00:00.000Z',
     referenceId: null,
     billNumber: null,
+    receipt: null,
     ...overrides
   }
 }
@@ -108,6 +110,177 @@ describe('StockHistoryModal', () => {
         .slice(1)
         .map((cell) => cell.textContent)
     ).toEqual(['Repack', '-1', '—'])
+  })
+
+  it('labels a receive row as Received', async () => {
+    stockHistory.mockResolvedValue([entry({ id: 'h1', type: 'RECEIVE', quantity: 10 })])
+    render(<StockHistoryModal product={coke} onClose={vi.fn()} />)
+
+    expect(await screen.findByRole('cell', { name: 'Received' })).toBeInTheDocument()
+  })
+
+  describe('receipt details', () => {
+    const receipt: ReceiptDetails = {
+      id: 'r1',
+      source: 'RECEIVE',
+      quantity: 10,
+      receivedAt: '2026-12-01T09:00:00.000Z',
+      expiryDate: '2027-01-31',
+      lotNumber: 'L-1',
+      unitCostCents: 1250
+    }
+    const received = entry({ id: 'h2', type: 'RECEIVE', quantity: 10, receipt })
+    const sale = entry({ id: 'h3', type: 'SALE', quantity: -2, billNumber: 7 })
+    const detailsText = 'Expiry date: 2027-01-31 · Lot number: L-1 · Unit cost: ฿12.50'
+    const editReceived = `Edit receipt details for Received ${formatDateTime(received.createdAt)}`
+
+    let updateDetails: ReturnType<typeof vi.fn>
+
+    beforeEach(() => {
+      updateDetails = vi.fn()
+      window.api = {
+        products: { stockHistory },
+        receiving: { updateDetails }
+      } as unknown as Window['api']
+    })
+
+    it('shows expiry date, lot and unit cost under a row with a receipt, and no Edit on a sale', async () => {
+      stockHistory.mockResolvedValue([sale, received])
+      render(<StockHistoryModal product={coke} onClose={vi.fn()} />)
+
+      expect(await screen.findByText(detailsText)).toBeInTheDocument()
+      expect(screen.getAllByRole('button', { name: /^Edit/ })).toHaveLength(1)
+      expect(screen.getByRole('button', { name: editReceived })).toHaveTextContent('Edit')
+      const saleRow = screen.getByRole('cell', { name: '#7' }).closest('tr') as HTMLElement
+      expect(within(saleRow).queryByRole('button')).not.toBeInTheDocument()
+    })
+
+    it('names each Edit button after its own row', async () => {
+      const initial = entry({
+        id: 'h1',
+        type: 'INITIAL',
+        quantity: 4,
+        createdAt: '2026-08-01T08:15:00.000Z',
+        receipt: { ...receipt, id: 'r0', source: 'INITIAL' }
+      })
+      stockHistory.mockResolvedValue([received, initial])
+      render(<StockHistoryModal product={coke} onClose={vi.fn()} />)
+
+      expect(await screen.findByRole('button', { name: editReceived })).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', {
+          name: `Edit receipt details for Initial stock ${formatDateTime('2026-08-01T08:15:00.000Z')}`
+        })
+      ).toBeInTheDocument()
+    })
+
+    it('shows a dash for blank details, on an Initial stock row too', async () => {
+      stockHistory.mockResolvedValue([
+        entry({
+          id: 'h1',
+          type: 'INITIAL',
+          quantity: 14,
+          receipt: {
+            ...receipt,
+            source: 'INITIAL',
+            expiryDate: null,
+            lotNumber: null,
+            unitCostCents: null
+          }
+        })
+      ])
+      render(<StockHistoryModal product={coke} onClose={vi.fn()} />)
+
+      expect(
+        await screen.findByText('Expiry date: — · Lot number: — · Unit cost: —')
+      ).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', {
+          name: `Edit receipt details for Initial stock ${formatDateTime('2026-09-03T10:00:00.000Z')}`
+        })
+      ).toBeInTheDocument()
+    })
+
+    it('edits the details once, then shows the reloaded values', async () => {
+      const user = userEvent.setup()
+      const pending = deferred<ReceiptDetails>()
+      updateDetails.mockReturnValue(pending.promise)
+      stockHistory.mockResolvedValue([received])
+      render(<StockHistoryModal product={coke} onClose={vi.fn()} />)
+
+      await user.click(await screen.findByRole('button', { name: editReceived }))
+      expect(screen.getByLabelText('Expiry date')).toHaveValue('2027-01-31')
+      expect(screen.getByLabelText('Lot number')).toHaveValue('L-1')
+      expect(screen.getByLabelText('Unit cost (Baht)')).toHaveValue('12.50')
+
+      await user.clear(screen.getByLabelText('Lot number'))
+      await user.type(screen.getByLabelText('Lot number'), 'L-2')
+      await user.clear(screen.getByLabelText('Unit cost (Baht)'))
+      const updated = { ...receipt, lotNumber: 'L-2', unitCostCents: null }
+      stockHistory.mockResolvedValue([{ ...received, receipt: updated }])
+      await user.dblClick(screen.getByRole('button', { name: 'Save' }))
+
+      expect(updateDetails).toHaveBeenCalledTimes(1)
+      expect(updateDetails).toHaveBeenCalledWith('r1', {
+        expiryDate: '2027-01-31',
+        lotNumber: 'L-2',
+        unitCostCents: null
+      })
+      expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled()
+
+      pending.resolve(updated)
+      expect(
+        await screen.findByText('Expiry date: 2027-01-31 · Lot number: L-2 · Unit cost: —')
+      ).toBeInTheDocument()
+      expect(stockHistory).toHaveBeenCalledTimes(2)
+      expect(screen.queryByLabelText('Lot number')).not.toBeInTheDocument()
+    })
+
+    it('disables Save for an invalid unit cost', async () => {
+      const user = userEvent.setup()
+      stockHistory.mockResolvedValue([received])
+      render(<StockHistoryModal product={coke} onClose={vi.fn()} />)
+
+      await user.click(await screen.findByRole('button', { name: editReceived }))
+      await user.clear(screen.getByLabelText('Unit cost (Baht)'))
+      await user.type(screen.getByLabelText('Unit cost (Baht)'), '1.234{Enter}')
+
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+      expect(updateDetails).not.toHaveBeenCalled()
+    })
+
+    it('shows a clean error from the main process and keeps the editor open', async () => {
+      const user = userEvent.setup()
+      updateDetails.mockRejectedValue(
+        new Error(
+          "Error invoking remote method 'receiving:updateDetails': ReceivingValidationError: The receipt no longer exists"
+        )
+      )
+      stockHistory.mockResolvedValue([received])
+      render(<StockHistoryModal product={coke} onClose={vi.fn()} />)
+
+      await user.click(await screen.findByRole('button', { name: editReceived }))
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(/^The receipt no longer exists$/)
+      expect(screen.getByLabelText('Lot number')).toHaveValue('L-1')
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+      expect(stockHistory).toHaveBeenCalledTimes(1)
+    })
+
+    it('puts the details back on Cancel without saving', async () => {
+      const user = userEvent.setup()
+      stockHistory.mockResolvedValue([received])
+      render(<StockHistoryModal product={coke} onClose={vi.fn()} />)
+
+      await user.click(await screen.findByRole('button', { name: editReceived }))
+      await user.type(screen.getByLabelText('Lot number'), 'X')
+      await user.click(screen.getByRole('button', { name: 'Cancel' }))
+
+      expect(screen.getByText(detailsText)).toBeInTheDocument()
+      expect(updateDetails).not.toHaveBeenCalled()
+    })
   })
 
   it('shows a user-facing error when loading fails', async () => {

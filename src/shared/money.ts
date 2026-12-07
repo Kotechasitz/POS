@@ -1,3 +1,6 @@
+// A non-negative amount with at most 2 decimals, e.g. "12", "12.5", "12.50", ".5".
+export const TWO_DECIMAL_AMOUNT_PATTERN = /^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/
+
 export class Money {
   private constructor(private readonly _cents: number) {}
 
@@ -34,7 +37,7 @@ export class Money {
   // basis points (percentOf relies on that). Anything else is null.
   static parsePercent(input: string): number | null {
     const trimmed = input.trim()
-    if (!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(trimmed)) {
+    if (!TWO_DECIMAL_AMOUNT_PATTERN.test(trimmed)) {
       return null
     }
     const percent = Number(trimmed)

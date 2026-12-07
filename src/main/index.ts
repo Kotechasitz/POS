@@ -24,6 +24,7 @@ import { registerHeldCartHandlers } from './ipc/register-held-cart-handlers'
 import { registerImageHandlers } from './ipc/register-image-handlers'
 import { registerBackupHandlers } from './ipc/register-backup-handlers'
 import { registerReceiptHandlers } from './ipc/register-receipt-handlers'
+import { registerReceivingHandlers } from './ipc/register-receiving-handlers'
 import { createElectronReceiptPrinting } from './printing/electron-receipt-printing'
 import { installQuitBackup } from './backup/quit-backup'
 import { readLastDataWrite } from './backup/backup-service'
@@ -157,6 +158,7 @@ app.whenReady().then(async () => {
   registerHeldCartHandlers(dbClient.db)
   registerImageHandlers()
   registerReceiptHandlers(dbClient.db, createElectronReceiptPrinting())
+  registerReceivingHandlers(dbClient.db)
   const backupHandlers = registerBackupHandlers({
     sqlite: dbClient.sqlite,
     closeDb: () => dbClient.sqlite.close(),

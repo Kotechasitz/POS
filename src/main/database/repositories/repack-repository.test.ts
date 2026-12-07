@@ -13,6 +13,7 @@ import { createProduct, getProductById, searchProducts, updateProduct } from './
 import { InsufficientStockError } from './sale-repository'
 import { getStockHistory } from './stock-history-repository'
 import { getRepackLink, repackProduct, RepackValidationError } from './repack-repository'
+import { getExpiringStock, receiveStock } from './receiving-repository'
 import type { ProductRecord } from '../../../shared/product'
 import type { RepackInput } from '../../../shared/repack'
 
@@ -222,6 +223,119 @@ describe('repack repository', () => {
     expect(getRepackLink(client.db, large.id)?.unitProductId).toBe(unit.id)
   })
 
+  function receiveBulk(
+    product: ProductRecord,
+    quantity: number,
+    expiryDate: string,
+    lotNumber: string,
+    unitCostCents: number | null
+  ): void {
+    receiveStock(client.db, {
+      productId: product.id,
+      quantity,
+      expiryDate,
+      lotNumber,
+      unitCostCents
+    })
+  }
+
+  it('gives the unit bags a REPACK receipt from the oldest bulk receipt on hand, cost split per unit', () => {
+    const bulk = addProduct('1', 'Cat Food A 10kg', 0)
+    const unit = addProduct('2', 'Cat Food A 1kg', 0)
+    receiveBulk(bulk, 2, '2027-01-31', 'A', 90000)
+    receiveBulk(bulk, 2, '2027-03-31', 'B', 95000)
+
+    repack(bulk, unit, { unitsPerBulk: 10, bulkQuantity: 1, unitQuantity: 9 })
+
+    const [unitRow] = getStockHistory(client.db, unit.id)
+    expect(unitRow.receipt).toEqual({
+      id: expect.any(String),
+      source: 'REPACK',
+      quantity: 9,
+      receivedAt: unitRow.createdAt,
+      expiryDate: '2027-01-31',
+      lotNumber: 'A',
+      unitCostCents: 10000
+    })
+    // The bulk side shares the reference id but must not show the unit bags' receipt.
+    const [bulkRow] = getStockHistory(client.db, bulk.id)
+    expect(bulkRow).toMatchObject({ type: 'REPACK', quantity: -1, receipt: null })
+    expect(bulkRow.referenceId).toBe(unitRow.referenceId)
+  })
+
+  it('skips bulk receipts that have no stock left', () => {
+    const bulk = addProduct('1', 'Cat Food A 10kg', 0)
+    const unit = addProduct('2', 'Cat Food A 1kg', 0)
+    receiveBulk(bulk, 2, '2027-01-31', 'A', 90000)
+    receiveBulk(bulk, 2, '2027-03-31', 'B', null)
+    updateProduct(client.db, bulk.id, { stock: 2 })
+
+    repack(bulk, unit)
+
+    expect(getStockHistory(client.db, unit.id)[0].receipt).toMatchObject({
+      quantity: 10,
+      expiryDate: '2027-03-31',
+      lotNumber: 'B',
+      unitCostCents: null
+    })
+  })
+
+  it('gives the unit bags an empty receipt when the bulk product has no receipt on hand', () => {
+    const bulk = addProduct('1', 'Cat Food A 10kg', 0)
+    const unit = addProduct('2', 'Cat Food A 1kg', 0)
+    updateProduct(client.db, bulk.id, { stock: 4 })
+
+    repack(bulk, unit)
+
+    expect(getStockHistory(client.db, unit.id)[0].receipt).toMatchObject({
+      source: 'REPACK',
+      quantity: 10,
+      expiryDate: null,
+      lotNumber: null,
+      unitCostCents: null
+    })
+  })
+
+  it('gives the unit bags an empty receipt when untracked bulk stock is older than the receipts', () => {
+    const bulk = addProduct('1', 'Cat Food A 10kg', 0)
+    const unit = addProduct('2', 'Cat Food A 1kg', 0)
+    // 3 bags with no receipt behind them (pre-0012 or ADJUST), then lot R arrives.
+    updateProduct(client.db, bulk.id, { stock: 3 })
+    receiveBulk(bulk, 2, '2027-03-31', 'R', 90000)
+
+    repack(bulk, unit, { unitsPerBulk: 10, bulkQuantity: 1, unitQuantity: 9 })
+
+    expect(getStockHistory(client.db, unit.id)[0].receipt).toMatchObject({
+      source: 'REPACK',
+      quantity: 9,
+      expiryDate: null,
+      lotNumber: null,
+      unitCostCents: null
+    })
+    expect(
+      getExpiringStock(client.db, '2027-03-01', 60).map((row) => [
+        row.productName,
+        row.lotNumber,
+        row.remaining
+      ])
+    ).toEqual([['Cat Food A 10kg', 'R', 2]])
+  })
+
+  it('rounds the cost per unit bag half up to a whole satang', () => {
+    const bulk = addProduct('1', 'Cat Food A 10kg', 0)
+    const unit = addProduct('2', 'Cat Food A 1kg', 0)
+    receiveBulk(bulk, 1, '2027-01-31', 'A', 100000)
+    receiveBulk(bulk, 1, '2027-01-31', 'A', 5)
+
+    // Newest receipt first: the oldest on hand is the ฿1000.00 one.
+    repack(bulk, unit, { unitsPerBulk: 3, bulkQuantity: 1, unitQuantity: 3 })
+    expect(getStockHistory(client.db, unit.id)[0].receipt?.unitCostCents).toBe(33333)
+
+    // Now only the ฿0.05 receipt is on hand: 5 / 2 = 2.5 satang rounds up to 3.
+    repack(bulk, unit, { unitsPerBulk: 2, bulkQuantity: 1, unitQuantity: 2 })
+    expect(getStockHistory(client.db, unit.id)[0].receipt?.unitCostCents).toBe(3)
+  })
+
   it('opens a database made before repack pairs existed, with no pairs and its data intact', () => {
     client.sqlite.close()
     const legacyFile = path.join(dir, 'legacy.db')
@@ -235,7 +349,9 @@ describe('repack repository', () => {
     fs.writeFileSync(journalPath, JSON.stringify(journal))
 
     client = createDbClient(legacyFile, legacyMigrations)
-    const bulk = addProduct('1', 'Cat Food A 10kg', 4)
+    // Stock via ADJUST: today's createProduct writes stock_receipts for stock > 0, which this old schema lacks.
+    const bulk = addProduct('1', 'Cat Food A 10kg', 0)
+    updateProduct(client.db, bulk.id, { stock: 4 })
     expect(
       client.sqlite.prepare("SELECT name FROM sqlite_master WHERE name = 'product_repacks'").get()
     ).toBeUndefined()

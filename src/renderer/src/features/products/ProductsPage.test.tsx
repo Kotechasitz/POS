@@ -79,7 +79,8 @@ describe('ProductsPage', () => {
         barcode: '222',
         name: 'Chips',
         priceCents: 3500,
-        stock: 20
+        stock: 20,
+        receipt: { expiryDate: null, lotNumber: null, unitCostCents: null }
       })
     )
     expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
@@ -435,6 +436,70 @@ describe('ProductsPage', () => {
     })
   })
 
+  describe('Receive', () => {
+    const stockCellOf = (name: string): string | null | undefined =>
+      screen.getByRole('cell', { name }).closest('tr')?.querySelector('.cell-stock')?.textContent
+
+    it('receives, closes the dialog and shows the new stock in the table', async () => {
+      const user = userEvent.setup()
+      let rows = [existing, secondExisting]
+      ;(window.api.products.list as ReturnType<typeof vi.fn>).mockImplementation(() =>
+        Promise.resolve(rows)
+      )
+      const receive = vi.fn(() => {
+        rows = [{ ...existing, stock: 17 }, secondExisting]
+        return Promise.resolve(rows[0])
+      })
+      window.api.receiving = { receive } as unknown as Window['api']['receiving']
+      render(<ProductsPage />)
+      await waitFor(() => expect(screen.getByText('Chips')).toBeInTheDocument())
+      expect(stockCellOf('Water')).toBe('5')
+
+      await user.click(screen.getByRole('button', { name: 'Receive Water' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Receive — Water (stock 5)' })
+      await user.type(within(dialog).getByLabelText('Quantity'), '12')
+      await user.type(within(dialog).getByLabelText('Expiry date'), '2099-01-31')
+      await user.type(within(dialog).getByLabelText('Lot number'), 'W-1')
+      await user.type(within(dialog).getByLabelText('Unit cost (Baht)'), '12.50')
+      await user.click(within(dialog).getByRole('button', { name: 'Receive' }))
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(receive).toHaveBeenCalledWith({
+        productId: '1',
+        quantity: 12,
+        expiryDate: '2099-01-31',
+        lotNumber: 'W-1',
+        unitCostCents: 1250
+      })
+      await waitFor(() => expect(stockCellOf('Water')).toBe('17'))
+    })
+
+    it('shows a clean error from the main process in the dialog and keeps it open', async () => {
+      const user = userEvent.setup()
+      window.api.receiving = {
+        receive: vi
+          .fn()
+          .mockRejectedValue(
+            new Error(
+              "Error invoking remote method 'receiving:receive': ReceivingValidationError: Water is inactive and cannot be received"
+            )
+          )
+      } as unknown as Window['api']['receiving']
+      render(<ProductsPage />)
+      await waitFor(() => expect(screen.getByText('Water')).toBeInTheDocument())
+
+      await user.click(screen.getByRole('button', { name: 'Receive Water' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Receive — Water (stock 5)' })
+      await user.type(within(dialog).getByLabelText('Quantity'), '1')
+      await user.click(within(dialog).getByRole('button', { name: 'Receive' }))
+
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+        /^Water is inactive and cannot be received$/
+      )
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+    })
+  })
+
   it("never shows one product's slow history under another product's History", async () => {
     const user = userEvent.setup()
     ;(window.api.products.list as ReturnType<typeof vi.fn>).mockResolvedValue([
@@ -452,7 +517,8 @@ describe('ProductsPage', () => {
       quantity: 20,
       createdAt: '2026-01-01T00:00:00.000Z',
       referenceId: null,
-      billNumber: null
+      billNumber: null,
+      receipt: null
     }
     window.api.products.stockHistory = vi.fn((productId: string) =>
       productId === '1' ? waterHistory : Promise.resolve([chipsEntry])

@@ -33,7 +33,8 @@ import {
   CategoryNotFoundOnProductError
 } from './product-repository'
 import { createCategory } from './category-repository'
-import { stockTransactions } from '../schema'
+import { ReceivingValidationError } from './receiving-repository'
+import { stockReceipts, stockTransactions } from '../schema'
 import { getProductImagesPath } from '../db-path'
 import { deleteProductImage } from '../../storage/product-images'
 
@@ -562,6 +563,91 @@ describe('product repository', () => {
 
     fs.rmSync(sourceFile)
     expect(getProductByBarcode(client.db, 'r3')).toBeUndefined()
+    const after = fs.existsSync(imagesDir) ? fs.readdirSync(imagesDir) : []
+    expect(after).toEqual(before)
+  })
+
+  function receiptsFor(productId: string): (typeof stockReceipts.$inferSelect)[] {
+    return client.db
+      .select()
+      .from(stockReceipts)
+      .where(eq(stockReceipts.productId, productId))
+      .all()
+  }
+
+  it('records an INITIAL receipt with the given details, linked to the INITIAL ledger row', () => {
+    const created = createProduct(client.db, {
+      barcode: 'rc1',
+      name: 'A',
+      priceCents: 100,
+      stock: 5,
+      receipt: { expiryDate: '2027-01-31', lotNumber: ' L1 ', unitCostCents: 5000 }
+    })
+
+    const [ledgerRow] = ledgerFor(created.id)
+    expect(ledgerRow).toMatchObject({ type: 'INITIAL', quantity: 5, referenceId: null })
+    expect(receiptsFor(created.id)).toEqual([
+      {
+        id: expect.any(String),
+        productId: created.id,
+        stockTransactionId: ledgerRow.id,
+        quantity: 5,
+        expiryDate: '2027-01-31',
+        lotNumber: 'L1',
+        unitCostCents: 5000,
+        source: 'INITIAL',
+        receivedAt: created.createdAt
+      }
+    ])
+  })
+
+  it('records an INITIAL receipt with empty details when none are given', () => {
+    const created = createProduct(client.db, {
+      barcode: 'rc2',
+      name: 'A',
+      priceCents: 100,
+      stock: 5
+    })
+
+    expect(receiptsFor(created.id)).toMatchObject([
+      { quantity: 5, source: 'INITIAL', expiryDate: null, lotNumber: null, unitCostCents: null }
+    ])
+  })
+
+  it('records no receipt when a product is created with zero stock', () => {
+    const created = createProduct(client.db, {
+      barcode: 'rc3',
+      name: 'A',
+      priceCents: 100,
+      stock: 0,
+      receipt: { expiryDate: '2027-01-31', lotNumber: 'L1', unitCostCents: 5000 }
+    })
+
+    expect(receiptsFor(created.id)).toEqual([])
+  })
+
+  it('creates neither the product nor its stored image when the receipt details are invalid, at any stock', () => {
+    const sourceFile = path.join(os.tmpdir(), `pos-product-image-receipt-fail-${Date.now()}.png`)
+    fs.writeFileSync(sourceFile, 'image-bytes')
+    const imagesDir = getProductImagesPath()
+    const before = fs.existsSync(imagesDir) ? fs.readdirSync(imagesDir) : []
+
+    for (const stock of [3, 0]) {
+      expect(() =>
+        createProduct(client.db, {
+          barcode: `rc4-${stock}`,
+          name: 'A',
+          priceCents: 100,
+          stock,
+          imageSourcePath: sourceFile,
+          receipt: { expiryDate: '2027-02-30', lotNumber: null, unitCostCents: null }
+        })
+      ).toThrow(ReceivingValidationError)
+      expect(getProductByBarcode(client.db, `rc4-${stock}`)).toBeUndefined()
+    }
+
+    fs.rmSync(sourceFile)
+    expect(client.db.select().from(stockReceipts).all()).toEqual([])
     const after = fs.existsSync(imagesDir) ? fs.readdirSync(imagesDir) : []
     expect(after).toEqual(before)
   })

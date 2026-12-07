@@ -6,6 +6,11 @@ import type { ProductRecord, CreateProductInput, UpdateProductInput } from '../.
 import { storeProductImage, deleteProductImage } from '../../storage/product-images'
 import { isUniqueConstraintError } from '../db-errors'
 import { changeStock } from './stock-ledger'
+import {
+  EMPTY_RECEIPT_DETAILS,
+  recordReceipt,
+  validateReceiptDetails
+} from './receiving-repository'
 
 export class ProductValidationError extends Error {
   constructor(message: string) {
@@ -90,6 +95,10 @@ export function createProduct(db: BetterSQLite3Database, input: CreateProductInp
   validatePriceCents(input.priceCents)
   validateStock(input.stock)
   validateCategoryId(db, input.categoryId)
+  // Checked whenever sent, before the image is stored, so a bad receipt leaves nothing behind.
+  const receiptInput = input.receipt ?? null
+  const receipt =
+    receiptInput === null ? EMPTY_RECEIPT_DETAILS : validateReceiptDetails(receiptInput)
 
   const imagePath = input.imageSourcePath ? storeProductImage(input.imageSourcePath) : null
 
@@ -113,11 +122,19 @@ export function createProduct(db: BetterSQLite3Database, input: CreateProductInp
         .values({ ...record, stock: 0 })
         .run()
       if (record.stock > 0) {
-        changeStock(tx, {
+        const stockTransactionId = changeStock(tx, {
           productId: record.id,
           quantity: record.stock,
           type: 'INITIAL',
           referenceId: null,
+          now
+        })
+        recordReceipt(tx, {
+          productId: record.id,
+          stockTransactionId,
+          quantity: record.stock,
+          source: 'INITIAL',
+          details: receipt,
           now
         })
       }

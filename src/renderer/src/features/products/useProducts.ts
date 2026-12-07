@@ -5,6 +5,7 @@ import type {
   UpdateProductInput
 } from '../../../../shared/product'
 import type { RepackInput, RepackResult } from '../../../../shared/repack'
+import type { ReceiveStockInput } from '../../../../shared/receiving'
 import { toUserMessage } from '../../lib/ipcError'
 
 export interface UseProductsResult {
@@ -16,6 +17,7 @@ export interface UseProductsResult {
   createProduct: (input: CreateProductInput) => Promise<ProductRecord>
   updateProduct: (id: string, input: UpdateProductInput) => Promise<ProductRecord>
   repack: (input: RepackInput) => Promise<RepackResult>
+  receive: (input: ReceiveStockInput) => Promise<ProductRecord>
 }
 
 export function useProducts(): UseProductsResult {
@@ -98,5 +100,29 @@ export function useProducts(): UseProductsResult {
     [query, reload]
   )
 
-  return { products, loading, error, query, setQuery, createProduct, updateProduct, repack }
+  const receive = useCallback(
+    async (input: ReceiveStockInput): Promise<ProductRecord> => {
+      let received: ProductRecord
+      try {
+        received = await window.api.receiving.receive(input)
+      } catch (err) {
+        throw new Error(toUserMessage(err))
+      }
+      await reload(query, { current: false })
+      return received
+    },
+    [query, reload]
+  )
+
+  return {
+    products,
+    loading,
+    error,
+    query,
+    setQuery,
+    createProduct,
+    updateProduct,
+    repack,
+    receive
+  }
 }

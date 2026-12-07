@@ -47,7 +47,8 @@ describe('ProductForm', () => {
       barcode: '8850001000012',
       name: 'Coca Cola',
       priceCents: 2050,
-      stock: 10
+      stock: 10,
+      receipt: { expiryDate: null, lotNumber: null, unitCostCents: null }
     })
   })
 
@@ -158,6 +159,122 @@ describe('ProductForm', () => {
       stock: 20,
       isActive: false,
       categoryId: null
+    })
+  })
+
+  describe('initial stock details', () => {
+    function renderAddForm(): { onSubmit: ReturnType<typeof vi.fn> } {
+      const onSubmit = vi.fn()
+      render(
+        <ProductForm
+          submitting={false}
+          error={null}
+          categories={[]}
+          onSubmit={onSubmit}
+          onCancel={vi.fn()}
+        />
+      )
+      return { onSubmit }
+    }
+
+    async function fillRequired(
+      user: ReturnType<typeof userEvent.setup>,
+      stock: string
+    ): Promise<void> {
+      await user.type(screen.getByLabelText('Barcode'), '885')
+      await user.type(screen.getByLabelText('Name'), 'Cat Food')
+      await user.type(screen.getByLabelText('Price (Baht)'), '150')
+      await user.type(screen.getByLabelText('Stock'), stock)
+    }
+
+    it('hides the fields while Stock is empty or 0, and sends no receipt at 0', async () => {
+      const user = userEvent.setup()
+      const { onSubmit } = renderAddForm()
+      expect(screen.queryByLabelText('Expiry date')).not.toBeInTheDocument()
+
+      await fillRequired(user, '0')
+      expect(screen.queryByLabelText('Expiry date')).not.toBeInTheDocument()
+      expect(screen.queryByLabelText('Lot number')).not.toBeInTheDocument()
+      expect(screen.queryByLabelText('Unit cost (Baht)')).not.toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Add' }))
+
+      expect(onSubmit).toHaveBeenCalledTimes(1)
+      expect(onSubmit.mock.calls[0][0]).not.toHaveProperty('receipt')
+    })
+
+    it('shows the fields for a stock above 0 and sends them as the receipt', async () => {
+      const user = userEvent.setup()
+      const { onSubmit } = renderAddForm()
+
+      await fillRequired(user, '5')
+      await user.type(screen.getByLabelText('Expiry date'), '2099-06-30')
+      await user.type(screen.getByLabelText('Lot number'), 'L-9')
+      await user.type(screen.getByLabelText('Unit cost (Baht)'), '99.95')
+      await user.click(screen.getByRole('button', { name: 'Add' }))
+
+      expect(onSubmit).toHaveBeenCalledWith({
+        barcode: '885',
+        name: 'Cat Food',
+        priceCents: 15000,
+        stock: 5,
+        receipt: { expiryDate: '2099-06-30', lotNumber: 'L-9', unitCostCents: 9995 }
+      })
+    })
+
+    it('blocks an invalid unit cost with a message', async () => {
+      const user = userEvent.setup()
+      const { onSubmit } = renderAddForm()
+
+      await fillRequired(user, '5')
+      await user.type(screen.getByLabelText('Unit cost (Baht)'), '12.345')
+      await user.click(screen.getByRole('button', { name: 'Add' }))
+
+      expect(onSubmit).not.toHaveBeenCalled()
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'Enter a cost of 0 or more, up to 2 decimals'
+      )
+    })
+
+    it('drops a hidden invalid unit cost once Stock goes back to 0', async () => {
+      const user = userEvent.setup()
+      const { onSubmit } = renderAddForm()
+
+      await fillRequired(user, '5')
+      await user.type(screen.getByLabelText('Unit cost (Baht)'), 'abc')
+      await user.clear(screen.getByLabelText('Stock'))
+      await user.type(screen.getByLabelText('Stock'), '0')
+      await user.click(screen.getByRole('button', { name: 'Add' }))
+
+      expect(onSubmit).toHaveBeenCalledTimes(1)
+      expect(onSubmit.mock.calls[0][0]).not.toHaveProperty('receipt')
+    })
+
+    it('never shows the fields on the Edit form', () => {
+      render(
+        <ProductForm
+          initialValues={{
+            id: '1',
+            barcode: '999',
+            name: 'Chips',
+            priceCents: 3500,
+            stock: 20,
+            isActive: true,
+            categoryId: null,
+            imagePath: null,
+            createdAt: '',
+            updatedAt: ''
+          }}
+          submitting={false}
+          error={null}
+          categories={[]}
+          onSubmit={vi.fn()}
+          onCancel={vi.fn()}
+        />
+      )
+
+      expect(screen.getByLabelText('Stock')).toHaveValue(20)
+      expect(screen.queryByLabelText('Expiry date')).not.toBeInTheDocument()
+      expect(screen.queryByLabelText('Unit cost (Baht)')).not.toBeInTheDocument()
     })
   })
 

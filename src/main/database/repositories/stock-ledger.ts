@@ -14,15 +14,18 @@ export interface StockChange {
 }
 
 // Every stock change in the app goes through here; call it inside the caller's transaction.
+// Returns the id of the ledger row it wrote.
 export function changeStock(
   tx: Pick<BetterSQLite3Database, 'update' | 'insert'>,
   { productId, quantity, type, referenceId, now }: StockChange
-): void {
+): string {
+  const id = randomUUID()
   tx.update(products)
     .set({ stock: sql`${products.stock} + ${quantity}`, updatedAt: now })
     .where(eq(products.id, productId))
     .run()
   tx.insert(stockTransactions)
-    .values({ id: randomUUID(), productId, type, quantity, referenceId, createdAt: now })
+    .values({ id, productId, type, quantity, referenceId, createdAt: now })
     .run()
+  return id
 }

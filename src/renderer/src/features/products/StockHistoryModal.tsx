@@ -1,8 +1,16 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import type { ProductRecord } from '../../../../shared/product'
+import type { ReceiptDetails } from '../../../../shared/receiving'
 import type { StockHistoryEntry, StockTransactionType } from '../../../../shared/stockHistory'
+import { Money } from '../../../../shared/money'
 import { formatDateTime } from '../../lib/formatDate'
 import { toUserMessage } from '../../lib/ipcError'
+import ReceiptDetailsFields from './ReceiptDetailsFields'
+import {
+  parseReceiptDetails,
+  toReceiptDetailsText,
+  type ReceiptDetailsText
+} from './receiptDetails'
 
 export interface StockHistoryModalProps {
   product: ProductRecord
@@ -14,18 +22,35 @@ const TYPE_LABELS: Record<StockTransactionType, string> = {
   VOID: 'Void',
   INITIAL: 'Initial stock',
   ADJUST: 'Adjustment',
-  REPACK: 'Repack'
+  REPACK: 'Repack',
+  RECEIVE: 'Received'
 }
 
 type HistoryResult =
   { status: 'loaded'; entries: StockHistoryEntry[] } | { status: 'error'; message: string }
 
+interface EditingReceipt {
+  receiptId: string
+  text: ReceiptDetailsText
+}
+
 function formatChange(quantity: number): string {
   return quantity > 0 ? `+${quantity}` : String(quantity)
 }
 
+function formatReceipt(receipt: ReceiptDetails): string {
+  const unitCost =
+    receipt.unitCostCents === null ? '—' : Money.fromCents(receipt.unitCostCents).format()
+  return `Expiry date: ${receipt.expiryDate ?? '—'} · Lot number: ${receipt.lotNumber ?? '—'} · Unit cost: ${unitCost}`
+}
+
 function StockHistoryModal({ product, onClose }: StockHistoryModalProps): React.JSX.Element {
   const [result, setResult] = useState<HistoryResult | null>(null)
+  // Bumped after saving receipt details, so the history loads again.
+  const [version, setVersion] = useState(0)
+  const [editing, setEditing] = useState<EditingReceipt | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [editError, setEditError] = useState<string | null>(null)
 
   useEffect(() => {
     let ignore = false
@@ -47,21 +72,46 @@ function StockHistoryModal({ product, onClose }: StockHistoryModalProps): React.
     return () => {
       ignore = true
     }
-  }, [product.id])
+  }, [product.id, version])
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent): void {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !saving) {
         onClose()
       }
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [onClose])
+  }, [onClose, saving])
 
   function handleBackdropClick(event: React.MouseEvent<HTMLDivElement>): void {
-    if (event.target === event.currentTarget) {
+    if (event.target === event.currentTarget && !saving) {
       onClose()
+    }
+  }
+
+  function handleEditClick(receipt: ReceiptDetails): void {
+    setEditError(null)
+    setEditing({ receiptId: receipt.id, text: toReceiptDetailsText(receipt) })
+  }
+
+  const editedDetails = editing ? parseReceiptDetails(editing.text) : null
+
+  async function handleSaveDetails(event: React.FormEvent): Promise<void> {
+    event.preventDefault()
+    if (saving || editing === null || editedDetails === null) {
+      return
+    }
+    setSaving(true)
+    setEditError(null)
+    try {
+      await window.api.receiving.updateDetails(editing.receiptId, editedDetails)
+      setEditing(null)
+      setVersion((current) => current + 1)
+    } catch (err) {
+      setEditError(toUserMessage(err))
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -110,13 +160,66 @@ function StockHistoryModal({ product, onClose }: StockHistoryModalProps): React.
               </tr>
             </thead>
             <tbody>
-              {result.entries.map((entry) => (
-                <tr key={entry.id}>
-                  <td>{formatDateTime(entry.createdAt)}</td>
-                  <td>{TYPE_LABELS[entry.type]}</td>
-                  <td className="cell-stock">{formatChange(entry.quantity)}</td>
-                  <td>{entry.billNumber !== null ? `#${entry.billNumber}` : '—'}</td>
-                </tr>
+              {result.entries.map(({ receipt, ...entry }) => (
+                <Fragment key={entry.id}>
+                  <tr>
+                    <td>{formatDateTime(entry.createdAt)}</td>
+                    <td>{TYPE_LABELS[entry.type]}</td>
+                    <td className="cell-stock">{formatChange(entry.quantity)}</td>
+                    <td>{entry.billNumber !== null ? `#${entry.billNumber}` : '—'}</td>
+                  </tr>
+                  {/* Received, Initial stock and the kg-bag side of a Repack carry details. */}
+                  {receipt && (
+                    <tr>
+                      <td colSpan={4}>
+                        {editing?.receiptId === receipt.id ? (
+                          <form onSubmit={handleSaveDetails} noValidate>
+                            <ReceiptDetailsFields
+                              value={editing.text}
+                              onChange={(text) => setEditing({ ...editing, text })}
+                              disabled={saving}
+                            />
+                            {editError && (
+                              <p role="alert" className="alert alert-danger">
+                                {editError}
+                              </p>
+                            )}
+                            <div className="modal-actions">
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                onClick={() => setEditing(null)}
+                                disabled={saving}
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="submit"
+                                className="btn btn-primary"
+                                disabled={saving || editedDetails === null}
+                              >
+                                {saving ? 'Saving…' : 'Save'}
+                              </button>
+                            </div>
+                          </form>
+                        ) : (
+                          <div className="stock-history-receipt">
+                            <span className="sale-detail-meta">{formatReceipt(receipt)}</span>
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              onClick={() => handleEditClick(receipt)}
+                              disabled={saving}
+                              aria-label={`Edit receipt details for ${TYPE_LABELS[entry.type]} ${formatDateTime(entry.createdAt)}`}
+                            >
+                              Edit
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -129,7 +232,7 @@ function StockHistoryModal({ product, onClose }: StockHistoryModalProps): React.
         )}
 
         <div className="modal-actions">
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
+          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
             Close
           </button>
         </div>

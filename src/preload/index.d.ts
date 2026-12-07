@@ -12,6 +12,12 @@ import type {
 import type { SaleListItem } from '../shared/salesHistory'
 import type { StockHistoryEntry } from '../shared/stockHistory'
 import type { RepackInput, RepackLink, RepackResult } from '../shared/repack'
+import type {
+  ExpiringStockRow,
+  ReceiptDetails,
+  ReceiptDetailsInput,
+  ReceiveStockInput
+} from '../shared/receiving'
 import type { BackupInfo, BackupStatus } from '../shared/backup'
 import type { MemberInput, MemberRecord } from '../shared/member'
 import type { HeldCartSummary, HoldCartInput, ResumeHeldCartResult } from '../shared/heldCart'
@@ -36,6 +42,11 @@ declare global {
         stockHistory: (productId: string) => Promise<StockHistoryEntry[]>
         getRepackLink: (bulkProductId: string) => Promise<RepackLink | null>
         repack: (input: RepackInput) => Promise<RepackResult>
+      }
+      receiving: {
+        receive: (input: ReceiveStockInput) => Promise<ProductRecord>
+        updateDetails: (receiptId: string, details: ReceiptDetailsInput) => Promise<ReceiptDetails>
+        expiring: (windowDays: number, today?: string) => Promise<ExpiringStockRow[]>
       }
       categories: {
         list: () => Promise<CategoryRecord[]>

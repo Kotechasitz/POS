@@ -5,6 +5,9 @@ import { productRepacks, products } from '../schema'
 import type { RepackInput, RepackLink, RepackResult } from '../../../shared/repack'
 import { InsufficientStockError } from './sale-repository'
 import { changeStock } from './stock-ledger'
+import { EMPTY_RECEIPT_DETAILS, recordReceipt, remainingByReceipt } from './receiving-repository'
+import { Money } from '../../../shared/money'
+import type { ReceiptDetailsInput } from '../../../shared/receiving'
 
 export class RepackValidationError extends Error {
   constructor(message: string) {
@@ -67,6 +70,27 @@ export function repackProduct(db: BetterSQLite3Database, input: RepackInput): Re
     if (bulk.stock < bulkQuantity) {
       throw new InsufficientStockError(bulk.name, bulk.stock, bulkQuantity)
     }
+    // The bags opened are taken as the oldest bulk stock still on hand, read before it is deducted.
+    // Stock beyond what the receipts account for (pre-0012 or ADJUST) is the oldest and has no details.
+    const bulkReceipts = remainingByReceipt(tx, bulkProductId)
+    const received = bulkReceipts.reduce((sum, row) => sum + row.receipt.quantity, 0)
+    const source =
+      bulk.stock > received
+        ? undefined
+        : bulkReceipts.filter((row) => row.remaining > 0).at(-1)?.receipt
+    const unitDetails: ReceiptDetailsInput = source
+      ? {
+          expiryDate: source.expiryDate,
+          lotNumber: source.lotNumber,
+          // Cost per unit bag, rounded half up to a whole satang.
+          unitCostCents:
+            source.unitCostCents === null
+              ? null
+              : Math.round(
+                  Money.fromCents(source.unitCostCents).multiply(bulkQuantity).cents / unitQuantity
+                )
+        }
+      : EMPTY_RECEIPT_DETAILS
 
     const now = new Date().toISOString()
     tx.insert(productRepacks)
@@ -89,11 +113,19 @@ export function repackProduct(db: BetterSQLite3Database, input: RepackInput): Re
       referenceId,
       now
     })
-    changeStock(tx, {
+    const unitTransactionId = changeStock(tx, {
       productId: unitProductId,
       quantity: unitQuantity,
       type: 'REPACK',
       referenceId,
+      now
+    })
+    recordReceipt(tx, {
+      productId: unitProductId,
+      stockTransactionId: unitTransactionId,
+      quantity: unitQuantity,
+      source: 'REPACK',
+      details: unitDetails,
       now
     })
     return result

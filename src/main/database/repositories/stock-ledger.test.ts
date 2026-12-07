@@ -97,6 +97,20 @@ describe('changeStock', () => {
     )
   })
 
+  it('returns the id of the ledger row it wrote', () => {
+    const id = client.db.transaction((tx) =>
+      changeStock(tx, {
+        productId: product.id,
+        quantity: 2,
+        type: 'RECEIVE',
+        referenceId: null,
+        now: '2030-01-01T00:00:00.000Z'
+      })
+    )
+
+    expect(ledger().map((row) => row.id)).toEqual([id])
+  })
+
   it("rolls back with the caller's transaction", () => {
     expect(() =>
       client.db.transaction((tx) => {

@@ -29,6 +29,9 @@ describe('App', () => {
         topProducts: vi.fn().mockResolvedValue([]),
         lowStock: vi.fn().mockResolvedValue([])
       },
+      receiving: {
+        expiring: vi.fn().mockResolvedValue([])
+      },
       salesHistory: {
         list: vi.fn().mockResolvedValue([]),
         detail: vi.fn()

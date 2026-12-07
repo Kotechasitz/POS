@@ -66,8 +66,31 @@ describe('DashboardPage', () => {
         topProducts: vi.fn().mockResolvedValue(topProducts),
         lowStock: vi.fn().mockResolvedValue(lowStock)
       },
+      receiving: { expiring: vi.fn().mockResolvedValue([]) },
       salesHistory: { list: vi.fn(), detail: vi.fn(), void: vi.fn(), exportCsv: vi.fn() }
     } as unknown as Window['api']
+    localStorage.clear()
+  })
+
+  it('shows the Expiring soon card under the other panels, loaded for the default 30 days', async () => {
+    ;(window.api.receiving.expiring as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        receiptId: 'r1',
+        productId: '2',
+        productName: 'Cat Food 1kg',
+        lotNumber: 'L-7',
+        expiryDate: '2026-12-01',
+        remaining: 3,
+        daysLeft: -6
+      }
+    ])
+    render(<DashboardPage />)
+
+    const card = panel('Expiring soon')
+    expect(await within(card).findByRole('cell', { name: 'Cat Food 1kg' })).toBeInTheDocument()
+    expect(within(card).getByRole('cell', { name: 'Expired' })).toBeInTheDocument()
+    expect(window.api.receiving.expiring).toHaveBeenCalledWith(30)
+    expect(card.previousElementSibling).toBe(panel('Low Stock'))
   })
 
   it('renders all four stat cards, formatted as money where applicable, with a growth indicator', async () => {

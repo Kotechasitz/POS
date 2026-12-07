@@ -28,6 +28,7 @@ describe('database schema', () => {
       'sale_items',
       'sale_voids',
       'sales',
+      'stock_receipts',
       'stock_transactions'
     ])
     sqlite.close()
@@ -43,6 +44,30 @@ describe('database schema', () => {
       .map((row) => (row as { detail: string }).detail)
 
     expect(plan.join(' ')).toContain('USING INDEX stock_transactions_product_id_idx')
+    sqlite.close()
+  })
+
+  it('indexes stock_receipts by product_id and allows one receipt per ledger row', () => {
+    const sqlite = new Database(':memory:')
+    migrate(drizzle(sqlite), { migrationsFolder: './drizzle' })
+
+    const plan = sqlite
+      .prepare('EXPLAIN QUERY PLAN SELECT * FROM stock_receipts WHERE product_id = ?')
+      .all('p1')
+      .map((row) => (row as { detail: string }).detail)
+    expect(plan.join(' ')).toContain('USING INDEX stock_receipts_product_id_idx')
+
+    sqlite.exec(
+      "INSERT INTO products (id, barcode, name, price_cents, created_at, updated_at) VALUES ('p1', '1', 'A', 100, 'x', 'x');" +
+        "INSERT INTO stock_transactions (id, product_id, type, quantity, created_at) VALUES ('t1', 'p1', 'RECEIVE', 1, 'x')"
+    )
+    const insert = sqlite.prepare(
+      "INSERT INTO stock_receipts (id, product_id, stock_transaction_id, quantity, source, received_at) VALUES (?, 'p1', 't1', 1, 'RECEIVE', 'x')"
+    )
+    insert.run('r1')
+    expect(() => insert.run('r2')).toThrow(
+      /UNIQUE constraint failed: stock_receipts.stock_transaction_id/
+    )
     sqlite.close()
   })
 

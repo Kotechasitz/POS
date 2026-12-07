@@ -322,6 +322,14 @@
   margin-left: var(--space-2);
 }
 
+/* Expiry date / lot / unit cost line under a stock history row, with its Edit button. */
+.stock-history-receipt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
 .cell-thumbnail {
   width: 40px;
   height: 40px;
@@ -1277,6 +1285,16 @@ ul.alert-warning {
 
 .dashboard-panel-low {
   grid-area: low;
+}
+
+/* A full-width row under Top Products / Low Stock, on wide and narrow screens. */
+.dashboard-panel-expiring {
+  grid-column: 1 / -1;
+}
+
+.expiry-status-expired {
+  color: var(--color-danger-ink);
+  font-weight: 600;
 }
 
 .dashboard-panel {

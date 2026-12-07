@@ -85,6 +85,13 @@
       "when": 1796624776505,
       "tag": "0011_naive_the_fallen",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796639858163,
+      "tag": "0012_rapid_frightful_four",
+      "breakpoints": true
     }
   ]
 }

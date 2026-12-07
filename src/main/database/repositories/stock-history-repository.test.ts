@@ -14,6 +14,8 @@ import { createProduct, getProductById, updateProduct } from './product-reposito
 import { completeSale } from './sale-repository'
 import { listSales, voidSale } from './sales-history-repository'
 import { getStockHistory } from './stock-history-repository'
+import { receiveStock } from './receiving-repository'
+import { repackProduct } from './repack-repository'
 import type { ProductRecord } from '../../../shared/product'
 import type { SaleRecord } from '../../../shared/sale'
 
@@ -170,6 +172,56 @@ describe('getStockHistory', () => {
     expect(rows.every((row) => row.billNumber === null)).toBe(true)
     // Only the ledger read itself; the bill-number ranking query is skipped.
     expect(selectSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('attaches the linked receipt to Received, Initial and unit-side Repack rows only', () => {
+    const bulk = createProduct(client.db, {
+      barcode: '1',
+      name: 'Bulk',
+      priceCents: 100,
+      stock: 3,
+      receipt: { expiryDate: '2027-01-31', lotNumber: 'B1', unitCostCents: 1000 }
+    })
+    const unit = createProduct(client.db, { barcode: '2', name: 'Unit', priceCents: 100, stock: 0 })
+    receiveStock(client.db, {
+      productId: unit.id,
+      quantity: 4,
+      expiryDate: '2027-02-28',
+      lotNumber: 'U1',
+      unitCostCents: 50
+    })
+    repackProduct(client.db, {
+      bulkProductId: bulk.id,
+      unitProductId: unit.id,
+      unitsPerBulk: 10,
+      bulkQuantity: 1,
+      unitQuantity: 10
+    })
+    sell(unit, 2)
+
+    const unitRows = getStockHistory(client.db, unit.id)
+    expect(
+      unitRows.map((row) => [row.type, row.receipt?.source ?? null, row.receipt?.lotNumber ?? null])
+    ).toEqual([
+      ['SALE', null, null],
+      ['REPACK', 'REPACK', 'B1'],
+      ['RECEIVE', 'RECEIVE', 'U1']
+    ])
+    expect(getStockHistory(client.db, bulk.id).map((row) => [row.type, row.receipt])).toEqual([
+      ['REPACK', null],
+      [
+        'INITIAL',
+        {
+          id: expect.any(String),
+          source: 'INITIAL',
+          quantity: 3,
+          receivedAt: bulk.createdAt,
+          expiryDate: '2027-01-31',
+          lotNumber: 'B1',
+          unitCostCents: 1000
+        }
+      ]
+    ])
   })
 
   it('numbers sales that share a createdAt the way Sales History does', () => {

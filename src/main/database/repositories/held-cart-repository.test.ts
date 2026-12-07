@@ -259,7 +259,8 @@ describe('held cart repository', () => {
     fs.writeFileSync(journalPath, JSON.stringify(journal))
 
     client = createDbClient(legacyFile, legacyMigrations)
-    const coke = addProduct('111', 'Coke')
+    // Stock 0: today's createProduct writes stock_receipts for stock > 0, which this old schema lacks.
+    const coke = addProduct('111', 'Coke', 2000, 0)
     expect(
       client.sqlite.prepare("SELECT name FROM sqlite_master WHERE name = 'held_carts'").get()
     ).toBeUndefined()

@@ -1,3 +1,5 @@
+import type { ReceiptDetailsInput } from './receiving'
+
 export interface ProductRecord {
   id: string
   barcode: string
@@ -18,6 +20,8 @@ export interface CreateProductInput {
   stock: number
   categoryId?: string | null
   imageSourcePath?: string | null
+  // Details of the initial stock; only used when stock > 0.
+  receipt?: ReceiptDetailsInput
 }
 
 export interface UpdateProductInput {

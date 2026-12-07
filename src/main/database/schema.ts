@@ -104,6 +104,30 @@ export const stockTransactions = sqliteTable(
   })
 )
 
+// One row per stock increase that brought goods in; linked 1:1 to the ledger row that added them.
+export const stockReceipts = sqliteTable(
+  'stock_receipts',
+  {
+    id: text('id').primaryKey(),
+    productId: text('product_id')
+      .notNull()
+      .references(() => products.id),
+    stockTransactionId: text('stock_transaction_id')
+      .notNull()
+      .unique()
+      .references(() => stockTransactions.id),
+    quantity: integer('quantity').notNull(),
+    expiryDate: text('expiry_date'),
+    lotNumber: text('lot_number'),
+    unitCostCents: integer('unit_cost_cents'),
+    source: text('source').notNull(),
+    receivedAt: text('received_at').notNull()
+  },
+  (table) => ({
+    productIdIdx: index('stock_receipts_product_id_idx').on(table.productId)
+  })
+)
+
 // items_json holds HeldCartLine[] with the prices at hold time; resuming re-reads each product.
 export const heldCarts = sqliteTable('held_carts', {
   id: text('id').primaryKey(),

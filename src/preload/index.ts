@@ -13,6 +13,12 @@ import type {
 import type { SaleListItem } from '../shared/salesHistory'
 import type { StockHistoryEntry } from '../shared/stockHistory'
 import type { RepackInput, RepackLink, RepackResult } from '../shared/repack'
+import type {
+  ExpiringStockRow,
+  ReceiptDetails,
+  ReceiptDetailsInput,
+  ReceiveStockInput
+} from '../shared/receiving'
 import type { BackupInfo, BackupStatus } from '../shared/backup'
 import type { MemberInput, MemberRecord } from '../shared/member'
 import type { HeldCartSummary, HoldCartInput, ResumeHeldCartResult } from '../shared/heldCart'
@@ -41,6 +47,15 @@ const api = {
       ipcRenderer.invoke('products:getRepackLink', bulkProductId),
     repack: (input: RepackInput): Promise<RepackResult> =>
       ipcRenderer.invoke('products:repack', input)
+  },
+  receiving: {
+    receive: (input: ReceiveStockInput): Promise<ProductRecord> =>
+      ipcRenderer.invoke('receiving:receive', input),
+    updateDetails: (receiptId: string, details: ReceiptDetailsInput): Promise<ReceiptDetails> =>
+      ipcRenderer.invoke('receiving:updateDetails', receiptId, details),
+    // `today` (YYYY-MM-DD) defaults to the machine's local calendar day.
+    expiring: (windowDays: number, today?: string): Promise<ExpiringStockRow[]> =>
+      ipcRenderer.invoke('receiving:expiring', windowDays, today)
   },
   categories: {
     list: (): Promise<CategoryRecord[]> => ipcRenderer.invoke('categories:list'),

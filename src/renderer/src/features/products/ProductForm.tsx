@@ -7,6 +7,8 @@ import type {
 import type { CategoryRecord } from '../../../../shared/category'
 import { Money } from '../../../../shared/money'
 import { toUserMessage } from '../../lib/ipcError'
+import ReceiptDetailsFields from './ReceiptDetailsFields'
+import { EMPTY_RECEIPT_TEXT, parseReceiptDetails } from './receiptDetails'
 
 export interface ProductFormProps {
   initialValues?: ProductRecord
@@ -39,8 +41,12 @@ function ProductForm({
     initialValues?.imagePath ? `app-image://${initialValues.imagePath}` : null
   )
   const [imageCleared, setImageCleared] = useState(false)
+  const [receiptText, setReceiptText] = useState(EMPTY_RECEIPT_TEXT)
 
   const isEditing = initialValues !== undefined
+  // Details of the initial stock; the Edit form changes stock as an Adjustment instead.
+  const stockCount = Number(stock)
+  const showsReceiptFields = !isEditing && Number.isInteger(stockCount) && stockCount > 0
 
   // Self-heal against a category that's since been deleted (e.g. via
   // Category Manager while this form stays open) instead of silently
@@ -129,13 +135,20 @@ function ProductForm({
         ...(imageCleared ? { clearImage: true } : {})
       })
     } else {
+      // Only with stock: createProduct rejects an invalid receipt even at stock 0.
+      const receipt = stockValue > 0 ? parseReceiptDetails(receiptText) : undefined
+      if (receipt === null) {
+        setFormError('Enter a cost of 0 or more, up to 2 decimals')
+        return
+      }
       onSubmit({
         barcode: barcode.trim(),
         name: name.trim(),
         priceCents,
         stock: stockValue,
         categoryId: effectiveCategoryId || undefined,
-        ...(imageSourcePath ? { imageSourcePath } : {})
+        ...(imageSourcePath ? { imageSourcePath } : {}),
+        ...(receipt ? { receipt } : {})
       })
     }
   }
@@ -199,6 +212,14 @@ function ProductForm({
               />
             </div>
           </div>
+
+          {showsReceiptFields && (
+            <ReceiptDetailsFields
+              value={receiptText}
+              onChange={setReceiptText}
+              disabled={submitting}
+            />
+          )}
 
           <div className="field">
             <label htmlFor="product-category">Category</label>

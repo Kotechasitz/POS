@@ -1,6 +1,7 @@
 import { useDashboard } from './useDashboard'
 import BarChart from './BarChart'
 import DonutChart from './DonutChart'
+import ExpiringSoonCard from './ExpiringSoonCard'
 import { Money } from '../../../../shared/money'
 import type { DashboardPeriod, PeriodStats } from '../../../../shared/dashboard'
 
@@ -247,6 +248,8 @@ function DashboardPage(): React.JSX.Element {
             </ul>
           )}
         </div>
+
+        <ExpiringSoonCard />
       </div>
     </div>
   )

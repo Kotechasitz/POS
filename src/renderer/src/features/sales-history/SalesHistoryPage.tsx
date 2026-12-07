@@ -6,16 +6,9 @@ import { Money } from '../../../../shared/money'
 import type { SaleRecord } from '../../../../shared/sale'
 import { PAYMENT_METHODS } from '../../../../shared/sale'
 import type { SaleListItem } from '../../../../shared/salesHistory'
+import { toLocalDateString } from '../../../../shared/receiving'
 import { toUserMessage } from '../../lib/ipcError'
 import { formatDateTime } from '../../lib/formatDate'
-
-function toLocalDay(iso: string): string {
-  const d = new Date(iso)
-  const year = d.getFullYear()
-  const month = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
 
 function totalDiscount(sale: SaleListItem): Money {
   return Money.fromCents(sale.discountCents).add(Money.fromCents(sale.memberDiscountCents))
@@ -44,7 +37,7 @@ function SalesHistoryPage(): React.JSX.Element {
     // Compare by calendar day only, in local time — matching how the
     // date inputs themselves collect a plain YYYY-MM-DD with no time
     // component, not an exact instant.
-    const saleDay = toLocalDay(sale.createdAt)
+    const saleDay = toLocalDateString(new Date(sale.createdAt))
     if (fromDate && saleDay < fromDate) {
       return false
     }
