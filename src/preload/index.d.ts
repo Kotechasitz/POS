@@ -6,6 +6,7 @@ import type {
   DashboardPeriod,
   DashboardStats,
   ChartBucket,
+  LowStockRow,
   PaymentMethodBreakdown,
   TopProduct
 } from '../shared/dashboard'
@@ -101,7 +102,7 @@ declare global {
           referenceDateIso?: string
         ) => Promise<PaymentMethodBreakdown[]>
         topProducts: (limit?: number) => Promise<TopProduct[]>
-        lowStock: (threshold?: number) => Promise<ProductRecord[]>
+        lowStock: (warnDays?: number) => Promise<LowStockRow[]>
       }
       salesHistory: {
         list: () => Promise<SaleListItem[]>

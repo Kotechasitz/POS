@@ -6,12 +6,11 @@ import type {
   PaymentMethodBreakdown,
   TopProduct
 } from '../../../../shared/dashboard'
-import type { ProductRecord } from '../../../../shared/product'
 import { toUserMessage } from '../../lib/ipcError'
 
-// One period-independent source (Top Products or Low Stock). Each has its
-// own data/loading/error, so one source failing never hides the other's
-// data, and `retry` refetches only that source.
+// A period-independent source (Top Products). It has its own
+// data/loading/error, so its failure never hides the period data, and
+// `retry` refetches only that source. Low Stock lives in useLowStockStore.
 export interface StaticSourceState<T> {
   data: T[]
   loading: boolean
@@ -33,11 +32,10 @@ export interface UseDashboardResult {
   chartData: ChartBucket[]
   paymentBreakdown: PaymentMethodBreakdown[]
   // Loading and error state are tracked separately per data source
-  // (period-scoped, top products, low stock) and never combined — combining
-  // them let one source's success/failure silently mask another's. A
-  // consumer renders each region from its own source's state.
+  // (period-scoped, top products) and never combined — combining them let
+  // one source's success/failure silently mask another's. A consumer
+  // renders each region from its own source's state.
   topProducts: StaticSourceState<TopProduct>
-  lowStock: StaticSourceState<ProductRecord>
   periodLoading: boolean
   periodError: string | null
   // Re-runs the period fetch through the same ignore-guarded effect as a
@@ -45,9 +43,8 @@ export interface UseDashboardResult {
   retryPeriod: () => void
 }
 
-// Module-level so their identity is stable — they're deps of the loader.
+// Module-level so its identity is stable — it's a dep of the loader.
 const fetchTopProducts = (): Promise<TopProduct[]> => window.api.dashboard.topProducts()
-const fetchLowStock = (): Promise<ProductRecord[]> => window.api.dashboard.lowStock()
 
 function useStaticSource<T>(fetchData: () => Promise<T[]>): StaticSourceState<T> {
   const [data, setData] = useState<T[]>([])
@@ -110,7 +107,6 @@ export function useDashboard(): UseDashboardResult {
   const [periodReloadKey, setPeriodReloadKey] = useState(0)
 
   const topProducts = useStaticSource(fetchTopProducts)
-  const lowStock = useStaticSource(fetchLowStock)
 
   const retryPeriod = useCallback(() => setPeriodReloadKey((key) => key + 1), [])
 
@@ -168,7 +164,6 @@ export function useDashboard(): UseDashboardResult {
     chartData,
     paymentBreakdown,
     topProducts,
-    lowStock,
     periodLoading,
     periodError,
     retryPeriod

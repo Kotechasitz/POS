@@ -1,16 +1,26 @@
-import { and, asc, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, gte, inArray, lt, or, sql } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
-import { products, sales, saleItems, saleReturns, stockReceipts, stockWriteOffs } from '../schema'
+import {
+  productRepacks,
+  products,
+  sales,
+  saleItems,
+  saleReturns,
+  stockReceipts,
+  stockTransactions,
+  stockWriteOffs
+} from '../schema'
 import { returnedPerSaleItem } from './return-repository'
 import type {
   DashboardPeriod,
   DashboardStats,
   PeriodStats,
   ChartBucket,
+  LowStockRow,
   PaymentMethodBreakdown,
   TopProduct
 } from '../../../shared/dashboard'
-import type { ProductRecord } from '../../../shared/product'
+import { DEFAULT_LOW_STOCK_WINDOW_DAYS, LOW_STOCK_FLOOR } from '../../../shared/dashboard'
 import type { PaymentMethod } from '../../../shared/sale'
 import { Money } from '../../../shared/money'
 
@@ -222,16 +232,99 @@ export function getPaymentMethodBreakdown(
   }))
 }
 
+const DEMAND_LOOKBACK_DAYS = 28
+const MIN_OBSERVED_DAYS = 7
+const MS_PER_DAY = 86_400_000
+
+function estimateDaysOfStock(
+  stock: number,
+  firstCreatedAt: string | null,
+  used: number,
+  todayStart: Date
+): number | null {
+  if (firstCreatedAt === null || used <= 0) return null
+  const firstDay = startOfDay(new Date(firstCreatedAt))
+  const observed = Math.min(
+    DEMAND_LOOKBACK_DAYS,
+    Math.round((todayStart.getTime() - firstDay.getTime()) / MS_PER_DAY) + 1
+  )
+  return observed >= MIN_OBSERVED_DAYS ? Math.floor((stock * observed) / used) : null
+}
+
+function lowStockRank(row: { stock: number; daysOfStock: number | null }): [number, number] {
+  if (row.stock <= 0) return [0, 0]
+  if (row.daysOfStock !== null) return [1, row.daysOfStock]
+  return [2, row.stock]
+}
+
 export function getLowStockProducts(
   db: BetterSQLite3Database,
-  threshold: number = 5
-): ProductRecord[] {
-  return db
-    .select()
+  warnDays: number = DEFAULT_LOW_STOCK_WINDOW_DAYS,
+  referenceDate: Date = new Date()
+): LowStockRow[] {
+  const todayStart = startOfDay(referenceDate)
+  const countsAsUsed = and(
+    gte(stockTransactions.createdAt, addDays(todayStart, 1 - DEMAND_LOOKBACK_DAYS).toISOString()),
+    lt(stockTransactions.createdAt, addDays(todayStart, 1).toISOString()),
+    or(
+      inArray(stockTransactions.type, ['SALE', 'VOID', 'RETURN']),
+      and(eq(stockTransactions.type, 'REPACK'), lt(stockTransactions.quantity, 0))
+    )
+  )
+  // The first row is taken over the whole ledger, so only the demand sum is limited to the window.
+  const ledger = db
+    .select({
+      productId: stockTransactions.productId,
+      firstCreatedAt: sql<string>`MIN(${stockTransactions.createdAt})`.as('first_created_at'),
+      used: sql<number>`COALESCE(-SUM(CASE WHEN ${countsAsUsed} THEN ${stockTransactions.quantity} END), 0)`.as(
+        'used'
+      )
+    })
+    .from(stockTransactions)
+    .groupBy(stockTransactions.productId)
+    .as('ledger')
+
+  const candidates = db
+    .select({
+      productId: products.id,
+      name: products.name,
+      stock: products.stock,
+      firstCreatedAt: ledger.firstCreatedAt,
+      used: ledger.used
+    })
     .from(products)
-    .where(and(eq(products.isActive, true), sql`${products.stock} <= ${threshold}`))
-    .orderBy(asc(products.stock))
-    .all() as ProductRecord[]
+    .leftJoin(ledger, eq(ledger.productId, products.id))
+    .where(eq(products.isActive, true))
+    .orderBy(asc(products.name))
+    .all()
+
+  const listed = candidates.flatMap(({ productId, name, stock, firstCreatedAt, used }) => {
+    const days = estimateDaysOfStock(stock, firstCreatedAt, used ?? 0, todayStart)
+    const daysOfStock = days !== null && days <= warnDays ? days : null
+    return stock <= LOW_STOCK_FLOOR || daysOfStock !== null
+      ? [{ productId, name, stock, daysOfStock }]
+      : []
+  })
+  // Array.sort is stable, so ties keep the name order from the query.
+  listed.sort((a, b) => {
+    const [rankA, keyA] = lowStockRank(a)
+    const [rankB, keyB] = lowStockRank(b)
+    return rankA - rankB || keyA - keyB
+  })
+
+  const bulkBags = db
+    .select({ unitProductId: productRepacks.unitProductId, name: products.name })
+    .from(productRepacks)
+    .innerJoin(products, eq(products.id, productRepacks.bulkProductId))
+    .where(and(eq(products.isActive, true), gt(products.stock, 0)))
+    .orderBy(asc(products.name))
+    .all()
+  const repackFrom = new Map<string, string>()
+  for (const { unitProductId, name } of bulkBags) {
+    if (!repackFrom.has(unitProductId)) repackFrom.set(unitProductId, name)
+  }
+
+  return listed.map((row) => ({ ...row, repackFrom: repackFrom.get(row.productId) ?? null }))
 }
 
 export function getTopProducts(db: BetterSQLite3Database, limit: number = 5): TopProduct[] {

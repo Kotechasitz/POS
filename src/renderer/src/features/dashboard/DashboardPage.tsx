@@ -2,6 +2,9 @@ import { useDashboard } from './useDashboard'
 import BarChart from './BarChart'
 import DonutChart from './DonutChart'
 import ExpiringSoonCard from './ExpiringSoonCard'
+import LowStockCard from './LowStockCard'
+import { LoadingRow, ErrorNotice } from './DashboardNotices'
+import { useLowStockStore } from './useLowStockStore'
 import { Money } from '../../../../shared/money'
 import { formatPieces } from '../../lib/formatPieces'
 import type { DashboardPeriod, DashboardStats, PeriodStats } from '../../../../shared/dashboard'
@@ -99,38 +102,6 @@ const STAT_CARD_CONFIG: {
   { key: 'units', label: 'Units Sold', field: 'unitsSold', format: (value) => String(value) }
 ]
 
-function LoadingRow({ label }: { label: string }): React.JSX.Element {
-  return (
-    <div className="loading-row">
-      <span className="spinner" aria-hidden="true" />
-      {label}
-    </div>
-  )
-}
-
-interface ErrorNoticeProps {
-  message: string
-  // Accessible name for the button; must start with "Retry" (the visible
-  // text) and say what it reloads, so several Retry buttons are distinct.
-  retryLabel: string
-  onRetry: () => void
-}
-
-// Only ever rendered while its source isn't loading, so there's no separate
-// "retrying" state to show here — once Retry is clicked, the source's
-// loading flag flips true and this notice is replaced by the LoadingRow
-// branch until the retry settles.
-function ErrorNotice({ message, retryLabel, onRetry }: ErrorNoticeProps): React.JSX.Element {
-  return (
-    <div className="alert alert-danger alert-inline alert-with-action" role="alert">
-      <span>{message}</span>
-      <button type="button" className="btn btn-secondary" aria-label={retryLabel} onClick={onRetry}>
-        Retry
-      </button>
-    </div>
-  )
-}
-
 function DashboardPage(): React.JSX.Element {
   const {
     period,
@@ -140,11 +111,17 @@ function DashboardPage(): React.JSX.Element {
     chartData,
     paymentBreakdown,
     topProducts,
-    lowStock,
     periodLoading,
     periodError,
     retryPeriod
   } = useDashboard()
+  const reloadLowStock = useLowStockStore((state) => state.reload)
+
+  // Write-offs are part of the period stats and lower the stock, so both reload.
+  function handleWrittenOff(): void {
+    retryPeriod()
+    void reloadLowStock()
+  }
 
   // `stats` may still hold a PREVIOUS period's data if the fetch for the
   // currently-selected `period` hasn't landed yet or just failed — only
@@ -266,32 +243,9 @@ function DashboardPage(): React.JSX.Element {
           )}
         </div>
 
-        <div className="dashboard-panel dashboard-panel-low">
-          <h2>Low Stock</h2>
-          {lowStock.loading ? (
-            <LoadingRow label="Loading…" />
-          ) : lowStock.error ? (
-            <ErrorNotice
-              message={lowStock.error}
-              retryLabel="Retry Low Stock"
-              onRetry={lowStock.retry}
-            />
-          ) : lowStock.data.length === 0 ? (
-            <p className="empty-hint">Nothing low on stock</p>
-          ) : (
-            <ul className="low-stock-list">
-              {lowStock.data.map((product) => (
-                <li key={product.id}>
-                  <span>{product.name}</span>
-                  <span className="badge badge-inactive">{product.stock} left</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+        <LowStockCard />
 
-        {/* Write-offs are part of the period stats, so a write-off there reloads the period. */}
-        <ExpiringSoonCard onWrittenOff={retryPeriod} />
+        <ExpiringSoonCard onWrittenOff={handleWrittenOff} />
       </div>
     </div>
   )

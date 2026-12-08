@@ -6,9 +6,10 @@ import type {
   DashboardStats,
   ChartBucket,
   PaymentMethodBreakdown,
-  TopProduct
+  TopProduct,
+  LowStockRow
 } from '../../../../shared/dashboard'
-import type { ProductRecord } from '../../../../shared/product'
+import { useLowStockStore } from './useLowStockStore'
 
 const todayStats: DashboardStats = {
   current: { salesCents: 4000, orderCount: 2, unitsSold: 5, avgOrderValueCents: 2000 },
@@ -30,19 +31,8 @@ const paymentBreakdown: PaymentMethodBreakdown[] = [
 const topProducts: TopProduct[] = [
   { productId: '1', productName: 'Coke', totalQuantity: 5, totalRevenueCents: 10000 }
 ]
-const lowStock: ProductRecord[] = [
-  {
-    id: '1',
-    barcode: '111',
-    name: 'Water',
-    priceCents: 1000,
-    stock: 1,
-    isActive: true,
-    categoryId: null,
-    imagePath: null,
-    createdAt: '',
-    updatedAt: ''
-  }
+const lowStock: LowStockRow[] = [
+  { productId: '1', name: 'Water', stock: 1, daysOfStock: null, repackFrom: null }
 ]
 
 function refundCardOf(): HTMLElement {
@@ -55,6 +45,7 @@ function panel(heading: string): HTMLElement {
 
 describe('DashboardPage', () => {
   beforeEach(() => {
+    useLowStockStore.setState(useLowStockStore.getInitialState(), true)
     window.api = {
       dbHealth: vi.fn(),
       products: { list: vi.fn(), create: vi.fn(), update: vi.fn(), getByBarcode: vi.fn() },
@@ -196,8 +187,13 @@ describe('DashboardPage', () => {
       expect(screen.queryByText('Write-offs')).not.toBeInTheDocument()
     })
 
-    it('reloads with the Expiring soon card after a write-off from it', async () => {
+    it('reloads with the Expiring soon card and the Low Stock card after a write-off from it', async () => {
       const user = userEvent.setup()
+      ;(window.api.dashboard.lowStock as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([
+          { productId: '2', name: 'Cat Food 1kg', stock: 0, daysOfStock: 0, repackFrom: null }
+        ])
       const expiringRow = {
         receiptId: 'r1',
         productId: '2',
@@ -236,6 +232,9 @@ describe('DashboardPage', () => {
       render(<DashboardPage />)
       await screen.findByText('Write-offs')
       expect(within(writeOffsCardOf()).getByText('0 pcs')).toBeInTheDocument()
+      expect(
+        await within(panel('Low Stock')).findByText('Nothing low on stock')
+      ).toBeInTheDocument()
 
       await user.click(
         await screen.findByRole('button', {
@@ -256,6 +255,8 @@ describe('DashboardPage', () => {
       ).toBeInTheDocument()
       expect(window.api.dashboard.stats).toHaveBeenCalledTimes(2)
       expect(window.api.receiving.expiring).toHaveBeenCalledTimes(2)
+      expect(await within(panel('Low Stock')).findByText('Out of stock')).toBeInTheDocument()
+      expect(window.api.dashboard.lowStock).toHaveBeenCalledTimes(2)
     })
   })
 
@@ -622,6 +623,8 @@ describe('DashboardPage', () => {
     render(<DashboardPage />)
     await waitFor(() => expect(screen.getByText('Water')).toBeInTheDocument())
     expect(screen.getByText('1 left')).toBeInTheDocument()
+    expect(within(panel('Low Stock')).getByText('5 or fewer')).toBeInTheDocument()
+    expect(window.api.dashboard.lowStock).toHaveBeenCalledWith(7)
   })
 
   it('shows an empty hint when there are no top products yet', async () => {

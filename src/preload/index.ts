@@ -7,6 +7,7 @@ import type {
   DashboardPeriod,
   DashboardStats,
   ChartBucket,
+  LowStockRow,
   PaymentMethodBreakdown,
   TopProduct
 } from '../shared/dashboard'
@@ -137,8 +138,8 @@ const api = {
       ipcRenderer.invoke('dashboard:paymentBreakdown', period, referenceDateIso),
     topProducts: (limit?: number): Promise<TopProduct[]> =>
       ipcRenderer.invoke('dashboard:topProducts', limit),
-    lowStock: (threshold?: number): Promise<ProductRecord[]> =>
-      ipcRenderer.invoke('dashboard:lowStock', threshold)
+    lowStock: (warnDays?: number): Promise<LowStockRow[]> =>
+      ipcRenderer.invoke('dashboard:lowStock', warnDays)
   },
   salesHistory: {
     list: (): Promise<SaleListItem[]> => ipcRenderer.invoke('salesHistory:list'),

@@ -11,11 +11,11 @@ import type {
   DashboardPeriod,
   DashboardStats,
   ChartBucket,
+  LowStockRow,
   PaymentMethodBreakdown,
   TopProduct
 } from '../../shared/dashboard'
-import { DASHBOARD_PERIODS } from '../../shared/dashboard'
-import type { ProductRecord } from '../../shared/product'
+import { DASHBOARD_PERIODS, LOW_STOCK_WINDOWS } from '../../shared/dashboard'
 
 // The renderer fires stats/chartData/paymentBreakdown together for one
 // period load (see useDashboard.ts) and passes the SAME instant to all
@@ -46,6 +46,13 @@ function parseOptionalInteger(value: unknown, name: string, min: number): number
   return value
 }
 
+function parseOptionalWarnDays(warnDays: unknown): number | undefined {
+  if (warnDays === undefined) return undefined
+  const match = LOW_STOCK_WINDOWS.find((validDays) => validDays === warnDays)
+  if (match === undefined) throw new Error(`Invalid dashboard warnDays: ${String(warnDays)}`)
+  return match
+}
+
 export function registerDashboardHandlers(db: BetterSQLite3Database): void {
   ipcMain.handle(
     'dashboard:stats',
@@ -69,7 +76,7 @@ export function registerDashboardHandlers(db: BetterSQLite3Database): void {
     getTopProducts(db, parseOptionalInteger(limit, 'limit', 1))
   )
 
-  ipcMain.handle('dashboard:lowStock', (_event, threshold?: unknown): ProductRecord[] =>
-    getLowStockProducts(db, parseOptionalInteger(threshold, 'threshold', 0))
+  ipcMain.handle('dashboard:lowStock', (_event, warnDays?: unknown): LowStockRow[] =>
+    getLowStockProducts(db, parseOptionalWarnDays(warnDays))
   )
 }

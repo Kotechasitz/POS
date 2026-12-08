@@ -14,6 +14,7 @@ import MemberField from './MemberField'
 import { usePrintReceipt } from '../receipt/usePrintReceipt'
 import { useProducts } from '../products/useProducts'
 import { useCategories } from '../categories/useCategories'
+import { useLowStockStore } from '../dashboard/useLowStockStore'
 import { Money } from '../../../../shared/money'
 import { MEMBER_DISCOUNT_PERCENT, memberDiscountCents } from '../../../../shared/member'
 import type { PaymentMethod } from '../../../../shared/sale'
@@ -342,6 +343,8 @@ function PosPage(): React.JSX.Element {
       setHeldCartChanges([])
       resetDiscount()
       resetMember()
+      // Updates the count on the Dashboard tab; reload never rejects, so the sale is unaffected.
+      void useLowStockStore.getState().reload()
     }
   }
 

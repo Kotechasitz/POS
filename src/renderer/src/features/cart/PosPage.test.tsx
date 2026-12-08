@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import PosPage from './PosPage'
 import { useCartStore } from './cartStore'
 import type { CartItem } from './cartStore'
+import { useLowStockStore } from '../dashboard/useLowStockStore'
 import type {
   CartMember,
   HeldCartSummary,
@@ -129,8 +130,11 @@ async function payCashExact(user: ReturnType<typeof userEvent.setup>): Promise<v
 describe('PosPage', () => {
   beforeEach(() => {
     useCartStore.setState({ items: [] })
+    useLowStockStore.setState(useLowStockStore.getInitialState(), true)
+    localStorage.clear()
     window.api = {
       dbHealth: vi.fn(),
+      dashboard: { lowStock: vi.fn().mockResolvedValue([]) },
       heldCarts: fakeHeldCarts(),
       products: {
         list: vi.fn().mockResolvedValue([coke]),
@@ -396,6 +400,76 @@ describe('PosPage', () => {
     await user.type(screen.getByLabelText('Barcode'), '111{Enter}')
 
     await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
+  })
+
+  describe('low stock after a sale', () => {
+    const sale: SaleRecord = {
+      id: 'sale-1',
+      billNumber: 1,
+      totalCents: 2000,
+      status: 'COMPLETED',
+      paymentMethod: 'CASH',
+      discountCents: 0,
+      memberId: null,
+      memberDiscountCents: 0,
+      cashReceivedCents: null,
+      createdAt: '2026-09-03T00:00:00.000Z',
+      items: []
+    }
+
+    async function sellOneCoke(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+      await user.type(screen.getByLabelText('Barcode'), '111{Enter}')
+      await waitFor(() => expect(screen.getByRole('cell', { name: 'Coke' })).toBeInTheDocument())
+      await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
+      await screen.findByRole('dialog')
+      await payCashExact(user)
+    }
+
+    it('reloads the low stock list after a completed sale', async () => {
+      const user = userEvent.setup()
+      ;(window.api.sales.complete as ReturnType<typeof vi.fn>).mockResolvedValue(sale)
+      ;(window.api.dashboard.lowStock as ReturnType<typeof vi.fn>).mockResolvedValue([
+        { productId: '1', name: 'Coke', stock: 4, daysOfStock: null, repackFrom: null }
+      ])
+      render(<PosPage />)
+      expect(window.api.dashboard.lowStock).not.toHaveBeenCalled()
+
+      await sellOneCoke(user)
+
+      expect(await screen.findByRole('status')).toHaveTextContent('Sale completed — ฿20.00')
+      expect(window.api.dashboard.lowStock).toHaveBeenCalledTimes(1)
+      await waitFor(() => expect(useLowStockStore.getState().rows).toHaveLength(1))
+    })
+
+    it('still shows the sale as completed when the low stock reload fails', async () => {
+      const user = userEvent.setup()
+      ;(window.api.sales.complete as ReturnType<typeof vi.fn>).mockResolvedValue(sale)
+      ;(window.api.dashboard.lowStock as ReturnType<typeof vi.fn>).mockRejectedValue(
+        new Error("Error invoking remote method 'dashboard:lowStock': low down")
+      )
+      render(<PosPage />)
+
+      await sellOneCoke(user)
+
+      expect(await screen.findByRole('status')).toHaveTextContent('Sale completed — ฿20.00')
+      await waitFor(() => expect(useLowStockStore.getState().error).toBe('low down'))
+      expect(screen.getByRole('status')).toHaveTextContent('Sale completed — ฿20.00')
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(screen.getByText('Cart is empty')).toBeInTheDocument()
+    })
+
+    it('does not reload the low stock list when the sale is rejected', async () => {
+      const user = userEvent.setup()
+      ;(window.api.sales.complete as ReturnType<typeof vi.fn>).mockRejectedValue(
+        new Error('sale broke')
+      )
+      render(<PosPage />)
+
+      await sellOneCoke(user)
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('sale broke')
+      expect(window.api.dashboard.lowStock).not.toHaveBeenCalled()
+    })
   })
 
   describe('cash received and change', () => {

@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { randomUUID } from 'node:crypto'
+import { eq } from 'drizzle-orm'
 
 const handlers = new Map<string, (...args: unknown[]) => unknown>()
 const isMock = vi.hoisted(() => ({ dev: true }))
@@ -18,7 +20,7 @@ vi.mock('electron', () => ({
 
 import { registerDashboardHandlers } from './register-dashboard-handlers'
 import { createDbClient, type DbClient } from '../database/client'
-import { sales } from '../database/schema'
+import { products, sales, stockTransactions } from '../database/schema'
 import { createProduct } from '../database/repositories/product-repository'
 import { completeSale } from '../database/repositories/sale-repository'
 import type { DashboardStats, ChartBucket, PaymentMethodBreakdown } from '../../shared/dashboard'
@@ -181,13 +183,35 @@ describe('registerDashboardHandlers', () => {
     expect(result).toHaveLength(1)
   })
 
-  it('dashboard:lowStock passes a given threshold through', () => {
-    createProduct(client.db, { barcode: '333', name: 'Scarce', priceCents: 100, stock: 2 })
-    createProduct(client.db, { barcode: '444', name: 'Plenty', priceCents: 100, stock: 20 })
+  it('dashboard:lowStock warns within 7 days by default and passes a given warnDays through', () => {
+    const daysAgoIso = (days: number): string => {
+      const date = new Date()
+      date.setDate(date.getDate() - days)
+      date.setHours(12, 0, 0, 0)
+      return date.toISOString()
+    }
+    const product = createProduct(client.db, {
+      barcode: '1',
+      name: 'Eight days',
+      priceCents: 100,
+      stock: 0
+    })
+    client.db.update(products).set({ stock: 16 }).where(eq(products.id, product.id)).run()
+    for (const [type, quantity, createdAt] of [
+      ['INITIAL', 100, daysAgoIso(27)],
+      ['SALE', -56, daysAgoIso(1)]
+    ] as const) {
+      client.db
+        .insert(stockTransactions)
+        .values({ id: randomUUID(), productId: product.id, type, quantity, createdAt })
+        .run()
+    }
 
     const lowStockHandler = handlers.get('dashboard:lowStock')!
-    const result = lowStockHandler({}, 3) as unknown[]
-    expect(result).toHaveLength(1)
+    expect(lowStockHandler({})).toEqual([])
+    expect(lowStockHandler({}, 14)).toEqual([
+      { productId: product.id, name: 'Eight days', stock: 16, daysOfStock: 8, repackFrom: null }
+    ])
   })
 
   it('dashboard:topProducts rejects a limit that is not a positive integer', () => {
@@ -216,20 +240,14 @@ describe('registerDashboardHandlers', () => {
     expect(topProductsHandler({}) as unknown[]).toHaveLength(5)
   })
 
-  it('dashboard:lowStock rejects a threshold that is not a non-negative integer', () => {
+  it('dashboard:lowStock rejects a warnDays that is not one of the warn windows', () => {
     const lowStockHandler = handlers.get('dashboard:lowStock')!
-    for (const threshold of [-1, 2.5, NaN, Infinity, '3', null]) {
-      expect(() => lowStockHandler({}, threshold)).toThrow(/Invalid dashboard threshold/)
+    for (const warnDays of [0, 5, 7.5, '7', null]) {
+      expect(() => lowStockHandler({}, warnDays)).toThrow(/Invalid dashboard warnDays/)
     }
   })
 
-  it('dashboard:lowStock accepts a threshold of 0 and falls back to 5 when none is given', () => {
-    createProduct(client.db, { barcode: '1', name: 'Empty', priceCents: 100, stock: 0 })
-    createProduct(client.db, { barcode: '2', name: 'At default', priceCents: 100, stock: 5 })
-    createProduct(client.db, { barcode: '3', name: 'Above default', priceCents: 100, stock: 6 })
-
-    const lowStockHandler = handlers.get('dashboard:lowStock')!
-    expect(lowStockHandler({}, 0) as unknown[]).toHaveLength(1)
-    expect(lowStockHandler({}) as unknown[]).toHaveLength(2)
+  it.each([3, 7, 14, 30])('dashboard:lowStock accepts a warnDays of %i', (warnDays) => {
+    expect(() => handlers.get('dashboard:lowStock')!({}, warnDays)).not.toThrow()
   })
 })

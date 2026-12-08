@@ -2,9 +2,26 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
+import { useLowStockStore } from './features/dashboard/useLowStockStore'
+import type { LowStockRow } from '../../shared/dashboard'
+
+function lowStockRow(productId: string, name: string): LowStockRow {
+  return { productId, name, stock: 2, daysOfStock: null, repackFrom: null }
+}
+
+function lowStockMock(): ReturnType<typeof vi.fn> {
+  return window.api.dashboard.lowStock as unknown as ReturnType<typeof vi.fn>
+}
+
+// The startup reload has answered, so later call counts start from here.
+async function waitForLowStockLoad(): Promise<void> {
+  await waitFor(() => expect(useLowStockStore.getState().loading).toBe(false))
+}
 
 describe('App', () => {
   beforeEach(() => {
+    useLowStockStore.setState(useLowStockStore.getInitialState(), true)
+    localStorage.clear()
     window.api = {
       dbHealth: vi.fn(),
       products: {
@@ -195,6 +212,105 @@ describe('App', () => {
     await user.click(screen.getByRole('button', { name: 'POS' }))
     await user.click(screen.getByRole('button', { name: 'Dashboard' }))
     await waitFor(() => expect(window.api.dashboard.stats).toHaveBeenCalledTimes(2))
+  })
+
+  describe('low stock count on the Dashboard tab', () => {
+    it('shows the number of low stock rows on the Dashboard tab while the POS screen is open', async () => {
+      lowStockMock().mockResolvedValue([
+        lowStockRow('1', 'Water'),
+        lowStockRow('2', 'Cat Food'),
+        lowStockRow('3', 'Dog Food')
+      ])
+      render(<App />)
+
+      const tab = await screen.findByRole('button', { name: 'Dashboard 3 low on stock' })
+      // The badge shows just the number; the words are only in the screen-reader text.
+      const badge = tab.querySelector('.nav-badge') as HTMLElement
+      const [shown, spoken] = Array.from(badge.children)
+      expect(badge.children).toHaveLength(2)
+      expect(shown).toHaveTextContent(/^3$/)
+      expect(shown).toHaveAttribute('aria-hidden', 'true')
+      expect(spoken).toHaveTextContent(/^3 low on stock$/)
+      expect(spoken).toHaveClass('sr-only')
+      expect(screen.getByLabelText('Barcode')).toBeInTheDocument()
+      expect(lowStockMock()).toHaveBeenCalledTimes(1)
+      expect(lowStockMock()).toHaveBeenCalledWith(7)
+    })
+
+    it('shows no number when nothing is low on stock', async () => {
+      render(<App />)
+      await waitForLowStockLoad()
+
+      expect(lowStockMock()).toHaveBeenCalledTimes(1)
+      expect(screen.getByRole('button', { name: 'Dashboard' })).toBeInTheDocument()
+    })
+
+    it('shows no number when the low stock load fails, and the POS screen still works', async () => {
+      lowStockMock().mockRejectedValue(new Error('low down'))
+      render(<App />)
+      await waitForLowStockLoad()
+
+      expect(useLowStockStore.getState().error).toBe('low down')
+      expect(screen.getByRole('button', { name: 'Dashboard' })).toBeInTheDocument()
+      expect(screen.getByLabelText('Barcode')).toBeEnabled()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
+    it('reloads the count once when switching from POS to Products', async () => {
+      const user = userEvent.setup()
+      render(<App />)
+      await waitForLowStockLoad()
+      const callsBefore = lowStockMock().mock.calls.length
+
+      await user.click(screen.getByRole('button', { name: 'Products' }))
+      await waitForLowStockLoad()
+
+      expect(lowStockMock().mock.calls.length - callsBefore).toBe(1)
+    })
+
+    it('loads Low Stock only once when entering the Dashboard', async () => {
+      const user = userEvent.setup()
+      render(<App />)
+      await waitForLowStockLoad()
+      const callsBefore = lowStockMock().mock.calls.length
+
+      await user.click(screen.getByRole('button', { name: 'Dashboard' }))
+      await within(
+        screen
+          .getByRole('heading', { name: 'Low Stock' })
+          .closest('.dashboard-panel') as HTMLElement
+      ).findByText('Nothing low on stock')
+
+      expect(lowStockMock().mock.calls.length - callsBefore).toBe(1)
+    })
+
+    it('matches the rows in the Low Stock card after changing Warn within', async () => {
+      const user = userEvent.setup()
+      lowStockMock().mockImplementation((days: number) =>
+        Promise.resolve(
+          days === 30
+            ? [lowStockRow('1', 'Water'), lowStockRow('2', 'Cat Food')]
+            : [
+                lowStockRow('1', 'Water'),
+                lowStockRow('2', 'Cat Food'),
+                lowStockRow('3', 'Dog Food')
+              ]
+        )
+      )
+      render(<App />)
+      await user.click(await screen.findByRole('button', { name: 'Dashboard 3 low on stock' }))
+      const card = screen
+        .getByRole('heading', { name: 'Low Stock' })
+        .closest('.dashboard-panel') as HTMLElement
+      await within(card).findByText('Dog Food')
+
+      await user.selectOptions(within(card).getByLabelText('Warn within'), '30 days')
+
+      await waitFor(() => expect(within(card).queryByText('Dog Food')).not.toBeInTheDocument())
+      expect(within(card).getAllByRole('listitem')).toHaveLength(2)
+      expect(screen.getByRole('button', { name: 'Dashboard 2 low on stock' })).toBeInTheDocument()
+      expect(lowStockMock()).toHaveBeenLastCalledWith(30)
+    })
   })
 
   it('switches back to the POS screen', async () => {

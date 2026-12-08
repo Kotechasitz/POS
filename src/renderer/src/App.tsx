@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import ProductsPage from './features/products/ProductsPage'
 import PosPage from './features/cart/PosPage'
 import DashboardPage from './features/dashboard/DashboardPage'
@@ -7,6 +7,7 @@ import BackupPage from './features/backup/BackupPage'
 import MembersPage from './features/members/MembersPage'
 import ReceiptSettingsPage from './features/receipt/ReceiptSettingsPage'
 import StockCountPage from './features/stock-count/StockCountPage'
+import { useLowStockStore } from './features/dashboard/useLowStockStore'
 
 type Tab =
   | 'pos'
@@ -20,6 +21,16 @@ type Tab =
 
 function App(): React.JSX.Element {
   const [tab, setTab] = useState<Tab>('pos')
+  const lowStockCount = useLowStockStore((state) => (state.error ? 0 : state.rows.length))
+  const reloadLowStock = useLowStockStore((state) => state.reload)
+
+  // On start and on every tab switch, since stock may have changed on the tab just left.
+  // The Dashboard's Low Stock card reloads itself on mount, so entering it is skipped here.
+  useEffect(() => {
+    if (tab !== 'dashboard') {
+      void reloadLowStock()
+    }
+  }, [tab, reloadLowStock])
 
   return (
     <div className="app-shell">
@@ -51,6 +62,16 @@ function App(): React.JSX.Element {
           onClick={() => setTab('dashboard')}
         >
           Dashboard
+          {lowStockCount > 0 && (
+            <>
+              {' '}
+              {/* Sighted users see the number; screen readers hear what it counts. */}
+              <span className="nav-badge">
+                <span aria-hidden="true">{lowStockCount}</span>
+                <span className="sr-only">{`${lowStockCount} low on stock`}</span>
+              </span>
+            </>
+          )}
         </button>
         <button
           type="button"

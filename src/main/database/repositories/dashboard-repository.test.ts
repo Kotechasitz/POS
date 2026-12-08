@@ -2,13 +2,15 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { randomUUID } from 'node:crypto'
+import { eq } from 'drizzle-orm'
 
 const isMock = vi.hoisted(() => ({ dev: true }))
 vi.mock('@electron-toolkit/utils', () => ({ is: isMock }))
 vi.mock('electron', () => ({ app: { getPath: vi.fn() } }))
 
 import { createDbClient, type DbClient } from '../client'
-import { sales } from '../schema'
+import { productRepacks, products, sales, stockTransactions } from '../schema'
 import { createProduct, updateProduct } from './product-repository'
 import { completeSale } from './sale-repository'
 import { createReturn } from './return-repository'
@@ -506,29 +508,179 @@ describe('getLowStockProducts', () => {
     if (fs.existsSync(dbFile)) fs.rmSync(dbFile)
   })
 
-  it('returns only products at or below the threshold, ordered by stock ascending', () => {
-    createProduct(client.db, { barcode: '111', name: 'Plenty', priceCents: 100, stock: 50 })
-    createProduct(client.db, { barcode: '222', name: 'Exactly at threshold', priceCents: 100, stock: 5 })
-    createProduct(client.db, { barcode: '333', name: 'Very low', priceCents: 100, stock: 1 })
+  const referenceDate = new Date(2026, 11, 8, 12)
+  let barcode = 0
 
-    const result = getLowStockProducts(client.db, 5)
-    expect(result.map((p) => p.name)).toEqual(['Very low', 'Exactly at threshold'])
+  function at(daysAgo: number, hour = 12, minute = 0): string {
+    return new Date(2026, 11, 8 - daysAgo, hour, minute).toISOString()
+  }
+
+  function productWithStock(name: string, stock: number): string {
+    const { id } = createProduct(client.db, {
+      barcode: String(++barcode),
+      name,
+      priceCents: 100,
+      stock: 0
+    })
+    client.db.update(products).set({ stock }).where(eq(products.id, id)).run()
+    return id
+  }
+
+  function ledger(productId: string, type: string, quantity: number, createdAt = at(1)): void {
+    client.db
+      .insert(stockTransactions)
+      .values({ id: randomUUID(), productId, type, quantity, referenceId: null, createdAt })
+      .run()
+  }
+
+  function selling(
+    name: string,
+    stock: number,
+    rows: [type: string, quantity: number][],
+    firstAt = at(27)
+  ): string {
+    const id = productWithStock(name, stock)
+    ledger(id, 'INITIAL', 100, firstAt)
+    for (const [type, quantity] of rows) ledger(id, type, quantity)
+    return id
+  }
+
+  function row(
+    productId: string,
+    name: string,
+    stock: number,
+    daysOfStock: number | null,
+    repackFrom: string | null = null
+  ): object {
+    return { productId, name, stock, daysOfStock, repackFrom }
+  }
+
+  function lowStock(warnDays?: number): ReturnType<typeof getLowStockProducts> {
+    return getLowStockProducts(client.db, warnDays, referenceDate)
+  }
+
+  it('estimates days of stock from the last 28 days of sales', () => {
+    const fast = selling('Fast', 12, [['SALE', -56]])
+    expect(lowStock()).toEqual([row(fast, 'Fast', 12, 6)])
   })
 
-  it('excludes inactive products even if their stock is low', () => {
-    const inactive = createProduct(client.db, { barcode: '444', name: 'Discontinued', priceCents: 100, stock: 0 })
-    updateProduct(client.db, inactive.id, { isActive: false })
-
-    const result = getLowStockProducts(client.db, 5)
-    expect(result).toHaveLength(0)
+  it('lists a product whose estimate is exactly the warn window, and waits on the next day up', () => {
+    const seven = selling('Seven', 15, [['SALE', -56]])
+    const eight = selling('Eight', 16, [['SALE', -56]])
+    expect(lowStock()).toEqual([row(seven, 'Seven', 15, 7)])
+    expect(lowStock(14)).toEqual([row(seven, 'Seven', 15, 7), row(eight, 'Eight', 16, 8)])
   })
 
-  it('defaults to a threshold of 5 when none is given', () => {
-    createProduct(client.db, { barcode: '555', name: 'Right at default', priceCents: 100, stock: 5 })
-    createProduct(client.db, { barcode: '666', name: 'Above default', priceCents: 100, stock: 6 })
+  it('needs at least 7 days of history before estimating', () => {
+    selling('Five days', 12, [['SALE', -14]], at(5))
+    const six = selling('Six days', 12, [['SALE', -14]], at(6))
+    expect(lowStock()).toEqual([row(six, 'Six days', 12, 6)])
+  })
 
-    const result = getLowStockProducts(client.db)
-    expect(result.map((p) => p.name)).toEqual(['Right at default'])
+  it('counts days of history on the local calendar, not the UTC one', () => {
+    // 01:00 local on 3 Dec is still 2 Dec in UTC on a UTC+ machine: 6 local days, 7 UTC days.
+    selling('Early', 12, [['SALE', -14]], at(5, 1))
+    expect(lowStock()).toEqual([])
+  })
+
+  it('counts a bulk bag opened for repacking as used', () => {
+    const bulk = selling('Bulk', 10, [['REPACK', -28]])
+    expect(lowStock(14)).toEqual([row(bulk, 'Bulk', 10, 10)])
+  })
+
+  it('does not count adjustments, counts, write-offs, receiving or repacked-in units as used', () => {
+    for (const type of ['ADJUST', 'COUNT', 'WRITE_OFF']) selling(type, 10, [[type, -100]])
+    const mixed = selling('Mixed', 10, [
+      ['SALE', -28],
+      ['RECEIVE', 300],
+      ['REPACK', 50]
+    ])
+    expect(lowStock(14)).toEqual([row(mixed, 'Mixed', 10, 10)])
+  })
+
+  it('takes voids and returns off what was used', () => {
+    const voided = selling('Voided', 6, [
+      ['SALE', -56],
+      ['VOID', 28],
+      ['RETURN', 14]
+    ])
+    expect(lowStock(14)).toEqual([row(voided, 'Voided', 6, 12)])
+  })
+
+  it('gives no estimate when voids cancel out every sale', () => {
+    selling('Net zero', 6, [
+      ['SALE', -5],
+      ['VOID', 5]
+    ])
+    expect(lowStock(30)).toEqual([])
+  })
+
+  it('gives no estimate when returns outweigh sales in the window', () => {
+    selling('Net returned', 6, [['RETURN', 5]])
+    expect(lowStock(30)).toEqual([])
+  })
+
+  it('only counts what was used in the last 28 local days, today included', () => {
+    const outside = productWithStock('Outside', 12)
+    ledger(outside, 'INITIAL', 100, at(40))
+    ledger(outside, 'SALE', -56, at(28, 23, 59))
+    const inside = productWithStock('Inside', 12)
+    ledger(inside, 'INITIAL', 100, at(40))
+    ledger(inside, 'SALE', -56, at(27, 0, 0))
+    expect(lowStock()).toEqual([row(inside, 'Inside', 12, 6)])
+  })
+
+  it('still lists active products at 5 or fewer without any history', () => {
+    const empty = productWithStock('Empty', 0)
+    const five = productWithStock('Five', 5)
+    productWithStock('Six', 6)
+    const inactive = productWithStock('Discontinued', 0)
+    updateProduct(client.db, inactive, { isActive: false })
+    expect(lowStock()).toEqual([row(empty, 'Empty', 0, null), row(five, 'Five', 5, null)])
+  })
+
+  it('orders out of stock first, then by days of stock, then by stock, then by name', () => {
+    const fourB = productWithStock('ข', 4)
+    const two = productWithStock('ค', 2)
+    const six = selling('C', 12, [['SALE', -56]])
+    const out = productWithStock('E', 0)
+    const fourA = productWithStock('ก', 4)
+    const three = selling('D', 6, [['SALE', -56]])
+    expect(lowStock().map((r) => r.productId)).toEqual([out, three, six, two, fourA, fourB])
+    expect(lowStock().find((r) => r.productId === three)?.daysOfStock).toBe(3)
+  })
+
+  it('suggests the first active bulk bag by name that still has stock to repack from', () => {
+    const unit = productWithStock('Dog 1kg', 2)
+    const bulk20 = productWithStock('Dog 20kg', 50)
+    const bulk10 = productWithStock('Dog 10kg', 50)
+    for (const bulk of [bulk20, bulk10]) {
+      client.db
+        .insert(productRepacks)
+        .values({
+          bulkProductId: bulk,
+          unitProductId: unit,
+          unitsPerBulk: 10,
+          updatedAt: new Date().toISOString()
+        })
+        .run()
+    }
+    const repackFrom = (): string | null | undefined =>
+      lowStock().find((r) => r.productId === unit)?.repackFrom
+    const setStock = (id: string, stock: number): void => {
+      client.db.update(products).set({ stock }).where(eq(products.id, id)).run()
+    }
+
+    expect(lowStock()).toEqual([row(unit, 'Dog 1kg', 2, null, 'Dog 10kg')])
+    setStock(bulk10, 0)
+    expect(repackFrom()).toBe('Dog 20kg')
+    setStock(bulk20, 0)
+    expect(repackFrom()).toBeNull()
+    setStock(bulk10, 50)
+    setStock(bulk20, 50)
+    updateProduct(client.db, bulk10, { isActive: false })
+    updateProduct(client.db, bulk20, { isActive: false })
+    expect(repackFrom()).toBeNull()
   })
 })
 

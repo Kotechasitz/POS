@@ -38,3 +38,17 @@ export interface TopProduct {
   totalQuantity: number
   totalRevenueCents: number
 }
+
+export const LOW_STOCK_WINDOWS = [3, 7, 14, 30] as const
+export const DEFAULT_LOW_STOCK_WINDOW_DAYS = 7
+export const LOW_STOCK_FLOOR = 5
+
+export interface LowStockRow {
+  productId: string
+  name: string
+  stock: number
+  // Set only when the product is listed because of its days of stock.
+  daysOfStock: number | null
+  // The first active bulk bag by name that still has stock.
+  repackFrom: string | null
+}
