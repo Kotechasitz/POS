@@ -74,7 +74,8 @@ function BackupPage(): React.JSX.Element {
     setRestoreError(null)
     try {
       // On success this never resolves: the app exits and relaunches, so the
-      // busy state is deliberately never cleared on that path.
+      // busy state is deliberately never cleared on that path. The Stock Count draft is
+      // cleared on that relaunch (main.tsx), only if the data was actually replaced.
       await window.api.backup.restore(restoreTarget.name)
     } catch (err) {
       setRestoreError(toUserMessage(err))

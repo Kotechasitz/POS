@@ -14,6 +14,11 @@ export interface PeriodStats {
 export interface DashboardStats {
   current: PeriodStats
   previous: PeriodStats
+  // Current period only, by the day the refund was given.
+  refunds: { refundCents: number; returnCount: number }
+  // Current period only, by the day written off. Value is at the tied lot's cost as it is now;
+  // pieces not tied to a lot, or tied to a lot with no cost, count as unknown.
+  writeOffs: { quantity: number; valueCents: number; unknownCostQuantity: number }
 }
 
 export interface ChartBucket {

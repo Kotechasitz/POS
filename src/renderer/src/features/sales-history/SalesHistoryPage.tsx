@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useSalesHistory } from './useSalesHistory'
 import SaleDetailModal from './SaleDetailModal'
+import ReturnItemsModal from './ReturnItemsModal'
 import VoidSaleModal from './VoidSaleModal'
 import { Money } from '../../../../shared/money'
 import type { SaleRecord } from '../../../../shared/sale'
@@ -18,6 +19,9 @@ function SalesHistoryPage(): React.JSX.Element {
   const { sales, loading, error, reload } = useSalesHistory()
   const [selectedSale, setSelectedSale] = useState<SaleRecord | null>(null)
   const [detailError, setDetailError] = useState<string | null>(null)
+  // Return items replaces the detail dialog while open, so only one of them listens for Escape.
+  const [returning, setReturning] = useState(false)
+  const [billFilter, setBillFilter] = useState('')
   const [paymentFilter, setPaymentFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [fromDate, setFromDate] = useState('')
@@ -28,6 +32,9 @@ function SalesHistoryPage(): React.JSX.Element {
   const [exportError, setExportError] = useState<string | null>(null)
 
   const filteredSales = sales.filter((sale) => {
+    if (billFilter.trim() && sale.billNumber !== Number(billFilter)) {
+      return false
+    }
     if (paymentFilter && sale.paymentMethod !== paymentFilter) {
       return false
     }
@@ -59,6 +66,12 @@ function SalesHistoryPage(): React.JSX.Element {
     } catch (err) {
       setDetailError(toUserMessage(err))
     }
+  }
+
+  async function handleReturned(saleId: string): Promise<void> {
+    setReturning(false)
+    setSelectedSale(null)
+    await Promise.all([handleView(saleId), reload()])
   }
 
   function handleVoidClick(sale: SaleListItem): void {
@@ -101,6 +114,17 @@ function SalesHistoryPage(): React.JSX.Element {
       <div className="products-header">
         <h1>Sales History</h1>
         <div className="sales-history-toolbar">
+          <div className="field">
+            <label htmlFor="sales-history-bill-filter">Bill #</label>
+            <input
+              id="sales-history-bill-filter"
+              type="number"
+              min="1"
+              step="1"
+              value={billFilter}
+              onChange={(e) => setBillFilter(e.target.value)}
+            />
+          </div>
           <div className="field">
             <label htmlFor="sales-history-payment-filter">Filter by payment method</label>
             <select
@@ -210,6 +234,14 @@ function SalesHistoryPage(): React.JSX.Element {
                     >
                       {sale.status === 'VOID' ? 'Void' : 'Completed'}
                     </span>
+                    {sale.returnState !== 'NONE' && (
+                      <>
+                        {' '}
+                        <span className="badge badge-inactive">
+                          {sale.returnState === 'FULL' ? 'Returned' : 'Partly returned'}
+                        </span>
+                      </>
+                    )}
                   </td>
                   <td>{sale.memberName ? `${sale.memberName} (${sale.memberPhone})` : '—'}</td>
                   <td className="cell-price">{Money.fromCents(sale.totalCents).format()}</td>
@@ -225,7 +257,8 @@ function SalesHistoryPage(): React.JSX.Element {
                     >
                       View
                     </button>
-                    {sale.status !== 'VOID' && (
+                    {/* A bill with returns cannot be voided (the main process refuses too). */}
+                    {sale.status !== 'VOID' && sale.returnState === 'NONE' && (
                       <button
                         type="button"
                         className="btn btn-secondary btn-danger-text"
@@ -242,8 +275,20 @@ function SalesHistoryPage(): React.JSX.Element {
         )}
       </div>
 
-      {selectedSale && (
-        <SaleDetailModal sale={selectedSale} onClose={() => setSelectedSale(null)} />
+      {selectedSale && !returning && (
+        <SaleDetailModal
+          sale={selectedSale}
+          onClose={() => setSelectedSale(null)}
+          onReturnItems={() => setReturning(true)}
+        />
+      )}
+
+      {selectedSale && returning && (
+        <ReturnItemsModal
+          sale={selectedSale}
+          onReturned={() => void handleReturned(selectedSale.id)}
+          onCancel={() => setReturning(false)}
+        />
       )}
 
       {voidTarget && (

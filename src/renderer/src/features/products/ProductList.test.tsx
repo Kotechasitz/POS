@@ -51,7 +51,8 @@ const noopHandlers = {
   onEdit: vi.fn(),
   onShowHistory: vi.fn(),
   onRepack: vi.fn(),
-  onReceive: vi.fn()
+  onReceive: vi.fn(),
+  onWriteOff: vi.fn()
 }
 
 describe('ProductList', () => {
@@ -87,6 +88,7 @@ describe('ProductList', () => {
         onShowHistory={vi.fn()}
         onRepack={vi.fn()}
         onReceive={vi.fn()}
+        onWriteOff={vi.fn()}
         categories={[]}
       />
     )
@@ -107,6 +109,7 @@ describe('ProductList', () => {
         onShowHistory={onShowHistory}
         onRepack={vi.fn()}
         onReceive={vi.fn()}
+        onWriteOff={vi.fn()}
         categories={[]}
       />
     )
@@ -128,6 +131,7 @@ describe('ProductList', () => {
         onShowHistory={vi.fn()}
         onRepack={onRepack}
         onReceive={vi.fn()}
+        onWriteOff={vi.fn()}
         categories={[]}
       />
     )
@@ -150,6 +154,7 @@ describe('ProductList', () => {
         onShowHistory={vi.fn()}
         onRepack={onRepack}
         onReceive={onReceive}
+        onWriteOff={vi.fn()}
         categories={[]}
       />
     )
@@ -160,6 +165,34 @@ describe('ProductList', () => {
     expect(onReceive).toHaveBeenCalledWith(products[0])
     expect(onReceive).toHaveBeenCalledTimes(1)
     expect(onRepack).not.toHaveBeenCalled()
+  })
+
+  it('shows Write off on every row with stock, active or inactive, and calls onWriteOff with that product', async () => {
+    const user = userEvent.setup()
+    const onWriteOff = vi.fn()
+    const inactiveWithStock: ProductRecord = {
+      ...products[1],
+      id: '3',
+      name: 'Old Treats',
+      stock: 2
+    }
+    render(
+      <ProductList
+        products={[...products, inactiveWithStock]}
+        {...noopHandlers}
+        onWriteOff={onWriteOff}
+        categories={[]}
+      />
+    )
+
+    expect(screen.queryByRole('button', { name: 'Write off Water' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Write off Coca Cola' })).toHaveTextContent(
+      'Write off'
+    )
+    await user.click(screen.getByRole('button', { name: 'Write off Old Treats' }))
+
+    expect(onWriteOff).toHaveBeenCalledWith(inactiveWithStock)
+    expect(onWriteOff).toHaveBeenCalledTimes(1)
   })
 
   it('shows the category name for a product with a category assigned', () => {

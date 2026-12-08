@@ -6,6 +6,8 @@ import type { BackupOutcome, BackupStatus } from '../../shared/backup'
 interface BackupSettings {
   folder: string | null
   lastOutcome: BackupOutcome | null
+  // A restore replaced the data and no window has been told yet; survives a launch that died early.
+  restoredPending: boolean
 }
 
 export class InvalidBackupFolderError extends Error {
@@ -27,25 +29,86 @@ function isOutcome(value: unknown): value is BackupOutcome {
   )
 }
 
+const DEFAULT_SETTINGS: BackupSettings = { folder: null, lastOutcome: null, restoredPending: false }
+
+function parseBackupSettings(text: string): BackupSettings {
+  try {
+    const parsed = JSON.parse(text) as Partial<BackupSettings>
+    return {
+      folder: typeof parsed.folder === 'string' && parsed.folder.length > 0 ? parsed.folder : null,
+      lastOutcome: isOutcome(parsed.lastOutcome) ? parsed.lastOutcome : null,
+      restoredPending: parsed.restoredPending === true
+    }
+  } catch {
+    return { ...DEFAULT_SETTINGS }
+  }
+}
+
 // A missing or corrupt file means defaults: bad settings must never stop the app from starting.
 export function readBackupSettings(settingsPath: string): BackupSettings {
   try {
-    const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf-8')) as Partial<BackupSettings>
-    return {
-      folder: typeof parsed.folder === 'string' && parsed.folder.length > 0 ? parsed.folder : null,
-      lastOutcome: isOutcome(parsed.lastOutcome) ? parsed.lastOutcome : null
-    }
+    return parseBackupSettings(fs.readFileSync(settingsPath, 'utf-8'))
   } catch {
-    return { folder: null, lastOutcome: null }
+    return { ...DEFAULT_SETTINGS }
+  }
+}
+
+// Only a missing file counts as defaults here: a file that exists but can't be read right now
+// (locked, no permission) would otherwise be overwritten with defaults, losing the chosen folder.
+function readSettingsForWrite(settingsPath: string): BackupSettings {
+  try {
+    return parseBackupSettings(fs.readFileSync(settingsPath, 'utf-8'))
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { ...DEFAULT_SETTINGS }
+    }
+    throw err
   }
 }
 
 export function writeBackupSettings(settingsPath: string, patch: Partial<BackupSettings>): void {
-  const next = { ...readBackupSettings(settingsPath), ...patch }
+  const next = { ...readSettingsForWrite(settingsPath), ...patch }
   fs.mkdirSync(path.dirname(settingsPath), { recursive: true })
   const tempPath = `${settingsPath}.${randomUUID()}.tmp`
-  fs.writeFileSync(tempPath, JSON.stringify(next, null, 2), 'utf-8')
-  fs.renameSync(tempPath, settingsPath)
+  // Synced before the rename: a restore relies on its marker being on disk before it moves data.
+  const fd = fs.openSync(tempPath, 'w')
+  try {
+    try {
+      fs.writeFileSync(fd, JSON.stringify(next, null, 2), 'utf-8')
+      fs.fsyncSync(fd)
+    } finally {
+      fs.closeSync(fd)
+    }
+    fs.renameSync(tempPath, settingsPath)
+  } catch (err) {
+    fs.rmSync(tempPath, { force: true })
+    throw err
+  }
+}
+
+const TEMP_SUFFIX_PATTERN = /^\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/
+
+// Builds that kept the temp file when the rename failed left these behind; run at startup, before
+// any settings write. Only names writeBackupSettings creates match: the folder is shared (userData).
+export function removeLeftoverSettingsTempFiles(settingsPath: string): void {
+  const folder = path.dirname(settingsPath)
+  const prefix = path.basename(settingsPath)
+  let names: string[]
+  try {
+    names = fs.readdirSync(folder)
+  } catch {
+    return
+  }
+  for (const name of names) {
+    if (!name.startsWith(prefix) || !TEMP_SUFFIX_PATTERN.test(name.slice(prefix.length))) {
+      continue
+    }
+    try {
+      fs.rmSync(path.join(folder, name), { force: true })
+    } catch (err) {
+      console.error('Could not delete a leftover backup settings temp file', err)
+    }
+  }
 }
 
 // Records `next` only while `expected` is still the recorded outcome, so an outcome recorded since

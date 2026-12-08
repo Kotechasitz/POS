@@ -24,7 +24,9 @@ import { createProduct, getProductById } from '../database/repositories/product-
 import { completeSale } from '../database/repositories/sale-repository'
 import { createMember } from '../database/repositories/member-repository'
 import { SaleAlreadyVoidError, listSales } from '../database/repositories/sales-history-repository'
+import { ReturnValidationError } from '../database/repositories/return-repository'
 import type { SaleLineInput, SaleRecord } from '../../shared/sale'
+import type { SaleReturnRecord } from '../../shared/returns'
 
 describe('registerSalesHistoryHandlers', () => {
   let dbFile: string
@@ -85,6 +87,10 @@ describe('registerSalesHistoryHandlers', () => {
     expect(handlers.has('salesHistory:exportCsv')).toBe(true)
   })
 
+  it('registers salesHistory:return', () => {
+    expect(handlers.has('salesHistory:return')).toBe(true)
+  })
+
   it('salesHistory:void voids a sale and returns stock', () => {
     const water = createProduct(client.db, { barcode: '222', name: 'Water', priceCents: 1000, stock: 5 })
     const sale = completeSale(
@@ -142,7 +148,7 @@ describe('registerSalesHistoryHandlers', () => {
     expect(written.startsWith('\uFEFF')).toBe(true)
     const [header, ...rows] = written.replace('\uFEFF', '').split(/\r?\n/)
     expect(header).toBe(
-      'Bill #,Date,Time,Payment Method,Items,Subtotal,Discount,Member Discount,Member Phone,Total,Status'
+      'Bill #,Date,Time,Payment Method,Items,Subtotal,Discount,Member Discount,Member Phone,Total,Refunded,Status'
     )
     // Both sales can share a createdAt millisecond, so their order in the file isn't fixed.
     const cells = rows.filter((row) => row.length > 0).map((row) => row.split(',').slice(4))
@@ -154,6 +160,7 @@ describe('registerSalesHistoryHandlers', () => {
       '฿0.88',
       '0812345678',
       '฿16.62',
+      '฿0.00',
       'COMPLETED'
     ])
     expect(cells).toContainEqual([
@@ -163,6 +170,7 @@ describe('registerSalesHistoryHandlers', () => {
       '฿0.00',
       '',
       '฿17.50',
+      '฿0.00',
       'COMPLETED'
     ])
     expect(written).not.toContain('Somchai')
@@ -230,6 +238,7 @@ describe('registerSalesHistoryHandlers', () => {
       '฿0.88',
       '0812345678',
       '฿16.62',
+      '฿0.00',
       'COMPLETED'
     ])
     expect(firstRow[0]).toBe(billOf(first.id))
@@ -241,6 +250,7 @@ describe('registerSalesHistoryHandlers', () => {
       '฿0.00',
       '',
       '฿10.00',
+      '฿0.00',
       'COMPLETED'
     ])
     fs.rmSync(tmpPath)
@@ -288,6 +298,92 @@ describe('registerSalesHistoryHandlers', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('salesHistory:exportCsv writes the refunded total after Total', async () => {
+    const water = createProduct(client.db, { barcode: '222', name: 'Water', priceCents: 1000, stock: 5 })
+    const sale = completeSale(
+      client.db,
+      [{ productId: water.id, productName: water.name, unitPriceCents: water.priceCents, quantity: 3 }],
+      'CASH'
+    )
+    const returnHandler = handlers.get('salesHistory:return')!
+    for (const quantity of [1, 1]) {
+      returnHandler({}, {
+        saleId: sale.id,
+        reason: 'Torn bag',
+        refundMethod: 'CASH',
+        lines: [{ saleItemId: sale.items[0].id, quantity, restock: true }]
+      })
+    }
+    const tmpPath = path.join(os.tmpdir(), `pos-export-${Math.random()}-refunded.csv`)
+    ;(dialog.showSaveDialog as ReturnType<typeof vi.fn>).mockResolvedValue({
+      canceled: false,
+      filePath: tmpPath
+    })
+
+    await handlers.get('salesHistory:exportCsv')!({}, [{ id: sale.id }])
+
+    const [header, row] = fs.readFileSync(tmpPath, 'utf-8').replace('﻿', '').split(/\r?\n/)
+    expect(header.split(',').slice(-3)).toEqual(['Total', 'Refunded', 'Status'])
+    expect(row.split(',').slice(-3)).toEqual(['฿30.00', '฿20.00', 'COMPLETED'])
+    fs.rmSync(tmpPath)
+  })
+
+  it('salesHistory:return records a return and puts the item back in stock', () => {
+    const water = createProduct(client.db, { barcode: '222', name: 'Water', priceCents: 1000, stock: 5 })
+    const sale = completeSale(
+      client.db,
+      [{ productId: water.id, productName: water.name, unitPriceCents: water.priceCents, quantity: 2 }],
+      'CASH'
+    )
+
+    const record = handlers.get('salesHistory:return')!({}, {
+      saleId: sale.id,
+      reason: 'Torn bag',
+      refundMethod: 'QR',
+      lines: [{ saleItemId: sale.items[0].id, quantity: 1, restock: true }]
+    }) as SaleReturnRecord
+
+    expect(record).toMatchObject({ saleId: sale.id, refundMethod: 'QR', refundCents: 1000 })
+    expect(getProductById(client.db, water.id)?.stock).toBe(4)
+  })
+
+  it('salesHistory:return rejects input that is not an object, changing nothing', () => {
+    const water = createProduct(client.db, { barcode: '222', name: 'Water', priceCents: 1000, stock: 5 })
+    completeSale(
+      client.db,
+      [{ productId: water.id, productName: water.name, unitPriceCents: water.priceCents, quantity: 2 }],
+      'CASH'
+    )
+    const returnHandler = handlers.get('salesHistory:return')!
+
+    for (const input of [undefined, null, 'sale-1', 42]) {
+      expect(() => returnHandler({}, input)).toThrow(ReturnValidationError)
+    }
+    expect(getProductById(client.db, water.id)?.stock).toBe(3)
+    expect(listSales(client.db)[0]).toMatchObject({ returnState: 'NONE', refundedCents: 0 })
+  })
+
+  it('salesHistory:void refuses a bill that has returns, leaving stock and status alone', () => {
+    const water = createProduct(client.db, { barcode: '222', name: 'Water', priceCents: 1000, stock: 5 })
+    const sale = completeSale(
+      client.db,
+      [{ productId: water.id, productName: water.name, unitPriceCents: water.priceCents, quantity: 2 }],
+      'CASH'
+    )
+    handlers.get('salesHistory:return')!({}, {
+      saleId: sale.id,
+      reason: 'Torn bag',
+      refundMethod: 'CASH',
+      lines: [{ saleItemId: sale.items[0].id, quantity: 1, restock: true }]
+    })
+
+    expect(() => handlers.get('salesHistory:void')!({}, sale.id, 'Wrong item')).toThrow(
+      `Bill #${sale.billNumber} has returns and cannot be voided`
+    )
+    expect(getProductById(client.db, water.id)?.stock).toBe(4)
+    expect(listSales(client.db)[0].status).toBe('COMPLETED')
   })
 
   it('salesHistory:exportCsv rejects a payload that is not a list, without opening the save dialog', async () => {

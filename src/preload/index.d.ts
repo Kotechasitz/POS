@@ -10,6 +10,7 @@ import type {
   TopProduct
 } from '../shared/dashboard'
 import type { SaleListItem } from '../shared/salesHistory'
+import type { CreateReturnInput, SaleReturnRecord } from '../shared/returns'
 import type { StockHistoryEntry } from '../shared/stockHistory'
 import type { RepackInput, RepackLink, RepackResult } from '../shared/repack'
 import type {
@@ -18,6 +19,12 @@ import type {
   ReceiptDetailsInput,
   ReceiveStockInput
 } from '../shared/receiving'
+import type { WriteOffInput, WriteOffOptions, WriteOffRecord } from '../shared/writeOffs'
+import type {
+  FinishStockCountInput,
+  StockCountItemRecord,
+  StockCountSummary
+} from '../shared/stockCount'
 import type { BackupInfo, BackupStatus } from '../shared/backup'
 import type { MemberInput, MemberRecord } from '../shared/member'
 import type { HeldCartSummary, HoldCartInput, ResumeHeldCartResult } from '../shared/heldCart'
@@ -48,6 +55,16 @@ declare global {
         updateDetails: (receiptId: string, details: ReceiptDetailsInput) => Promise<ReceiptDetails>
         expiring: (windowDays: number, today?: string) => Promise<ExpiringStockRow[]>
       }
+      writeOffs: {
+        create: (input: WriteOffInput) => Promise<WriteOffRecord>
+        options: (productId: string) => Promise<WriteOffOptions>
+      }
+      stockCount: {
+        finish: (input: FinishStockCountInput) => Promise<StockCountSummary>
+        list: () => Promise<StockCountSummary[]>
+        items: (countId: string) => Promise<StockCountItemRecord[]>
+        currentStock: (productId: string) => Promise<number>
+      }
       categories: {
         list: () => Promise<CategoryRecord[]>
         create: (name: string) => Promise<CategoryRecord>
@@ -71,6 +88,7 @@ declare global {
       }
       heldCarts: {
         list: () => Promise<HeldCartSummary[]>
+        heldQuantities: () => Promise<Record<string, number>>
         hold: (input: HoldCartInput) => Promise<HeldCartSummary>
         resume: (id: string) => Promise<ResumeHeldCartResult>
         discard: (id: string) => Promise<void>
@@ -90,6 +108,7 @@ declare global {
         detail: (saleId: string) => Promise<SaleRecord | null>
         void: (saleId: string, reason: string) => Promise<SaleRecord>
         exportCsv: (sales: SaleListItem[]) => Promise<{ canceled: boolean }>
+        returnItems: (input: CreateReturnInput) => Promise<SaleReturnRecord>
       }
       images: {
         pickProductImage: () => Promise<{ path: string; previewDataUrl: string } | null>
@@ -99,6 +118,7 @@ declare global {
         chooseFolder: () => Promise<BackupStatus | null>
         list: () => Promise<BackupInfo[]>
         restore: (name: string) => Promise<void>
+        restoredOnLaunch: boolean
       }
       receipt: {
         getSettings: () => Promise<ReceiptSettingsWithLogo>

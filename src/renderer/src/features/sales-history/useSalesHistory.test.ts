@@ -15,7 +15,9 @@ const list: SaleListItem[] = [
     createdAt: '2026-09-03T10:00:00.000Z',
     itemCount: 2,
     status: 'COMPLETED',
-    paymentMethod: 'CASH'
+    paymentMethod: 'CASH',
+    returnState: 'NONE',
+    refundedCents: 0
   }
 ]
 
@@ -74,7 +76,9 @@ describe('useSalesHistory', () => {
         createdAt: '2026-09-03T11:00:00.000Z',
         itemCount: 1,
         status: 'COMPLETED',
-        paymentMethod: 'CASH'
+        paymentMethod: 'CASH',
+        returnState: 'NONE',
+        refundedCents: 0
       }
     ]
     ;(window.api.salesHistory.list as ReturnType<typeof vi.fn>).mockResolvedValue(updated)

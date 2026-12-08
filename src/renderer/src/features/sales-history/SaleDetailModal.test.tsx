@@ -3,6 +3,8 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import SaleDetailModal from './SaleDetailModal'
 import type { SaleRecord } from '../../../../shared/sale'
+import type { SaleReturnRecord } from '../../../../shared/returns'
+import { formatDateTime } from '../../lib/formatDate'
 
 const sale: SaleRecord = {
   id: 'sale-1',
@@ -30,7 +32,7 @@ const sale: SaleRecord = {
 
 describe('SaleDetailModal', () => {
   it('renders the line items and the total', () => {
-    render(<SaleDetailModal sale={sale} onClose={vi.fn()} />)
+    render(<SaleDetailModal sale={sale} onClose={vi.fn()} onReturnItems={vi.fn()} />)
 
     expect(screen.getByText('Coke')).toBeInTheDocument()
     expect(screen.getByText('฿20.00')).toBeInTheDocument()
@@ -43,7 +45,11 @@ describe('SaleDetailModal', () => {
   it('shows Subtotal, Discount and Total for a discounted sale', () => {
     // Lines sum to ฿60.00; ฿7.50 off leaves ฿52.50 paid.
     render(
-      <SaleDetailModal sale={{ ...sale, discountCents: 750, totalCents: 5250 }} onClose={vi.fn()} />
+      <SaleDetailModal
+        sale={{ ...sale, discountCents: 750, totalCents: 5250 }}
+        onClose={vi.fn()}
+        onReturnItems={vi.fn()}
+      />
     )
 
     expect(screen.getByText('Subtotal: ฿60.00')).toBeInTheDocument()
@@ -65,6 +71,7 @@ describe('SaleDetailModal', () => {
           totalCents: 4750
         }}
         onClose={vi.fn()}
+        onReturnItems={vi.fn()}
       />
     )
 
@@ -87,6 +94,7 @@ describe('SaleDetailModal', () => {
           totalCents: 5700
         }}
         onClose={vi.fn()}
+        onReturnItems={vi.fn()}
       />
     )
 
@@ -98,7 +106,11 @@ describe('SaleDetailModal', () => {
 
   it('shows no member line for a sale without a member', () => {
     render(
-      <SaleDetailModal sale={{ ...sale, memberName: null, memberPhone: null }} onClose={vi.fn()} />
+      <SaleDetailModal
+        sale={{ ...sale, memberName: null, memberPhone: null }}
+        onClose={vi.fn()}
+        onReturnItems={vi.fn()}
+      />
     )
 
     expect(screen.queryByText(/Member/)).not.toBeInTheDocument()
@@ -107,7 +119,7 @@ describe('SaleDetailModal', () => {
   it('calls onClose when the Close button is clicked', async () => {
     const user = userEvent.setup()
     const onClose = vi.fn()
-    render(<SaleDetailModal sale={sale} onClose={onClose} />)
+    render(<SaleDetailModal sale={sale} onClose={onClose} onReturnItems={vi.fn()} />)
 
     await user.click(screen.getByRole('button', { name: 'Close' }))
     expect(onClose).toHaveBeenCalled()
@@ -116,7 +128,7 @@ describe('SaleDetailModal', () => {
   it('calls onClose when Escape is pressed', async () => {
     const user = userEvent.setup()
     const onClose = vi.fn()
-    render(<SaleDetailModal sale={sale} onClose={onClose} />)
+    render(<SaleDetailModal sale={sale} onClose={onClose} onReturnItems={vi.fn()} />)
 
     await user.keyboard('{Escape}')
     expect(onClose).toHaveBeenCalled()
@@ -125,7 +137,7 @@ describe('SaleDetailModal', () => {
   it('calls onClose when the backdrop (outside the dialog panel) is clicked', async () => {
     const user = userEvent.setup()
     const onClose = vi.fn()
-    render(<SaleDetailModal sale={sale} onClose={onClose} />)
+    render(<SaleDetailModal sale={sale} onClose={onClose} onReturnItems={vi.fn()} />)
 
     await user.click(screen.getByRole('dialog').parentElement as HTMLElement)
 
@@ -135,7 +147,7 @@ describe('SaleDetailModal', () => {
   it('does not call onClose when clicking inside the dialog panel', async () => {
     const user = userEvent.setup()
     const onClose = vi.fn()
-    render(<SaleDetailModal sale={sale} onClose={onClose} />)
+    render(<SaleDetailModal sale={sale} onClose={onClose} onReturnItems={vi.fn()} />)
 
     await user.click(screen.getByRole('dialog'))
 
@@ -149,15 +161,138 @@ describe('SaleDetailModal', () => {
       voidReason: 'Customer changed their mind',
       voidedAt: '2026-09-06T12:00:00.000Z'
     }
-    render(<SaleDetailModal sale={voidedSale} onClose={vi.fn()} />)
+    render(<SaleDetailModal sale={voidedSale} onClose={vi.fn()} onReturnItems={vi.fn()} />)
 
     expect(screen.getByText(/Customer changed their mind/)).toBeInTheDocument()
   })
 
   it('shows no void information for a completed sale', () => {
-    render(<SaleDetailModal sale={sale} onClose={vi.fn()} />)
+    render(<SaleDetailModal sale={sale} onClose={vi.fn()} onReturnItems={vi.fn()} />)
 
     expect(screen.queryByText(/Voided/)).not.toBeInTheDocument()
+  })
+
+  describe('returns', () => {
+    const twoLineSale: SaleRecord = {
+      ...sale,
+      totalCents: 7000,
+      items: [
+        ...sale.items,
+        {
+          id: 'item-2',
+          saleId: 'sale-1',
+          productId: '2',
+          productName: 'Water',
+          priceCents: 1000,
+          quantity: 1,
+          totalCents: 1000
+        }
+      ]
+    }
+    const firstReturn: SaleReturnRecord = {
+      id: 'ret-1',
+      saleId: 'sale-1',
+      reason: 'Wrong flavour',
+      refundMethod: 'CASH',
+      refundCents: 2000,
+      createdAt: '2026-09-04T09:00:00.000Z',
+      items: [
+        { id: 'ri-1', saleItemId: 'item-1', productName: 'Coke', quantity: 1, restocked: true }
+      ]
+    }
+    const secondReturn: SaleReturnRecord = {
+      id: 'ret-2',
+      saleId: 'sale-1',
+      reason: 'Bottle leaking',
+      refundMethod: 'QR',
+      refundCents: 3000,
+      createdAt: '2026-09-05T09:00:00.000Z',
+      items: [
+        { id: 'ri-2', saleItemId: 'item-1', productName: 'Coke', quantity: 2, restocked: false },
+        { id: 'ri-3', saleItemId: 'item-2', productName: 'Water', quantity: 1, restocked: true }
+      ]
+    }
+
+    it('offers Return items on a completed bill with items left, and calls onReturnItems', async () => {
+      const user = userEvent.setup()
+      const onReturnItems = vi.fn()
+      render(
+        <SaleDetailModal
+          sale={{ ...twoLineSale, returns: [firstReturn] }}
+          onClose={vi.fn()}
+          onReturnItems={onReturnItems}
+        />
+      )
+
+      await user.click(screen.getByRole('button', { name: 'Return items' }))
+
+      expect(onReturnItems).toHaveBeenCalledTimes(1)
+    })
+
+    it('has no Return items once every item has been returned', () => {
+      render(
+        <SaleDetailModal
+          sale={{ ...twoLineSale, returns: [firstReturn, secondReturn] }}
+          onClose={vi.fn()}
+          onReturnItems={vi.fn()}
+        />
+      )
+
+      expect(screen.queryByRole('button', { name: 'Return items' })).not.toBeInTheDocument()
+    })
+
+    it('has no Return items on a void bill', () => {
+      render(
+        <SaleDetailModal
+          sale={{ ...sale, status: 'VOID', voidReason: 'Wrong item', voidedAt: sale.createdAt }}
+          onClose={vi.fn()}
+          onReturnItems={vi.fn()}
+        />
+      )
+
+      expect(screen.queryByRole('button', { name: 'Return items' })).not.toBeInTheDocument()
+    })
+
+    it('lists each return with its reason, refund method and amount, marks lines not restocked, and totals the refunds', () => {
+      render(
+        <SaleDetailModal
+          sale={{ ...twoLineSale, returns: [firstReturn, secondReturn] }}
+          onClose={vi.fn()}
+          onReturnItems={vi.fn()}
+        />
+      )
+
+      const [first, second] = within(screen.getByRole('list', { name: 'Returns' }))
+        .getAllByRole('listitem')
+        .filter((item) => item.parentElement?.getAttribute('aria-label') === 'Returns')
+      expect(first).toHaveTextContent(
+        `${formatDateTime(firstReturn.createdAt)} — Refund ฿20.00 by Cash`
+      )
+      expect(first).toHaveTextContent('Reason: Wrong flavour')
+      expect(first).toHaveTextContent('Coke × 1')
+      expect(within(first).queryByText('Not restocked')).not.toBeInTheDocument()
+
+      expect(second).toHaveTextContent('Refund ฿30.00 by QR')
+      expect(second).toHaveTextContent('Reason: Bottle leaking')
+      const [cokeLine, waterLine] = within(second).getAllByRole('listitem')
+      expect(cokeLine).toHaveTextContent(/^Coke × 2 Not restocked$/)
+      expect(waterLine).toHaveTextContent(/^Water × 1$/)
+
+      expect(screen.getByText('Refunded: ฿50.00')).toBeInTheDocument()
+    })
+
+    it('shows no return history or Refunded line for a bill with no returns', () => {
+      render(
+        <SaleDetailModal
+          sale={{ ...sale, returns: [] }}
+          onClose={vi.fn()}
+          onReturnItems={vi.fn()}
+        />
+      )
+
+      expect(screen.queryByRole('list', { name: 'Returns' })).not.toBeInTheDocument()
+      expect(screen.queryByText(/Refunded/)).not.toBeInTheDocument()
+    })
   })
 
   describe('Print Copy', () => {
@@ -170,7 +305,7 @@ describe('SaleDetailModal', () => {
 
     it('prints a copy of this sale', async () => {
       const user = userEvent.setup()
-      render(<SaleDetailModal sale={sale} onClose={vi.fn()} />)
+      render(<SaleDetailModal sale={sale} onClose={vi.fn()} onReturnItems={vi.fn()} />)
 
       await user.click(screen.getByRole('button', { name: 'Print Copy' }))
 
@@ -183,6 +318,7 @@ describe('SaleDetailModal', () => {
         <SaleDetailModal
           sale={{ ...sale, status: 'VOID', voidReason: 'Wrong item', voidedAt: sale.createdAt }}
           onClose={vi.fn()}
+          onReturnItems={vi.fn()}
         />
       )
 
@@ -200,7 +336,7 @@ describe('SaleDetailModal', () => {
     ])('shows %o as an error inside the modal', async (result, message) => {
       print.mockResolvedValue(result)
       const user = userEvent.setup()
-      render(<SaleDetailModal sale={sale} onClose={vi.fn()} />)
+      render(<SaleDetailModal sale={sale} onClose={vi.fn()} onReturnItems={vi.fn()} />)
 
       await user.click(screen.getByRole('button', { name: 'Print Copy' }))
 
@@ -212,7 +348,7 @@ describe('SaleDetailModal', () => {
     it('a cancelled print dialog shows no error', async () => {
       print.mockResolvedValue({ status: 'CANCELLED' })
       const user = userEvent.setup()
-      render(<SaleDetailModal sale={sale} onClose={vi.fn()} />)
+      render(<SaleDetailModal sale={sale} onClose={vi.fn()} onReturnItems={vi.fn()} />)
 
       await user.click(screen.getByRole('button', { name: 'Print Copy' }))
 
@@ -223,7 +359,7 @@ describe('SaleDetailModal', () => {
     it('is disabled while printing, and focus leaves the button so a scan cannot press it', async () => {
       print.mockReturnValue(new Promise(() => {}))
       const user = userEvent.setup()
-      render(<SaleDetailModal sale={sale} onClose={vi.fn()} />)
+      render(<SaleDetailModal sale={sale} onClose={vi.fn()} onReturnItems={vi.fn()} />)
 
       await user.click(screen.getByRole('button', { name: 'Print Copy' }))
 
@@ -235,7 +371,7 @@ describe('SaleDetailModal', () => {
 
     it('a scan after the print has finished does not print again', async () => {
       const user = userEvent.setup()
-      render(<SaleDetailModal sale={sale} onClose={vi.fn()} />)
+      render(<SaleDetailModal sale={sale} onClose={vi.fn()} onReturnItems={vi.fn()} />)
 
       await user.click(screen.getByRole('button', { name: 'Print Copy' }))
       await waitFor(() => expect(screen.getByRole('button', { name: 'Print Copy' })).toBeEnabled())

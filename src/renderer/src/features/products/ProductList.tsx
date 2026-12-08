@@ -8,6 +8,7 @@ export interface ProductListProps {
   onShowHistory: (product: ProductRecord) => void
   onRepack: (product: ProductRecord) => void
   onReceive: (product: ProductRecord) => void
+  onWriteOff: (product: ProductRecord) => void
   categories: CategoryRecord[]
   query?: string
   categoryFilterActive?: boolean
@@ -33,6 +34,7 @@ function ProductList({
   onShowHistory,
   onRepack,
   onReceive,
+  onWriteOff,
   categories,
   query,
   categoryFilterActive
@@ -131,6 +133,17 @@ function ProductList({
                     Repack
                   </button>
                 </>
+              )}
+              {/* Inactive products too: stock left on the shelf can still go off. */}
+              {product.stock > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => onWriteOff(product)}
+                  aria-label={`Write off ${product.name}`}
+                >
+                  Write off
+                </button>
               )}
             </td>
           </tr>

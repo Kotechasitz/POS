@@ -500,6 +500,65 @@ describe('ProductsPage', () => {
     })
   })
 
+  describe('Write off', () => {
+    const stockCellOf = (name: string): string | null | undefined =>
+      screen.getByRole('cell', { name }).closest('tr')?.querySelector('.cell-stock')?.textContent
+
+    it('writes off, closes the dialog and shows the new stock in the table', async () => {
+      const user = userEvent.setup()
+      let rows = [existing, secondExisting]
+      ;(window.api.products.list as ReturnType<typeof vi.fn>).mockImplementation(() =>
+        Promise.resolve(rows)
+      )
+      const create = vi.fn(() => {
+        rows = [{ ...existing, stock: 3 }, secondExisting]
+        return Promise.resolve({})
+      })
+      window.api.writeOffs = {
+        options: vi.fn().mockResolvedValue({ productName: 'Water', stock: 5, lots: [] }),
+        create
+      } as unknown as Window['api']['writeOffs']
+      render(<ProductsPage />)
+      await waitFor(() => expect(screen.getByText('Chips')).toBeInTheDocument())
+      expect(stockCellOf('Water')).toBe('5')
+
+      await user.click(screen.getByRole('button', { name: 'Write off Water' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Write off — Water (in stock 5)' })
+      expect(window.api.writeOffs.options).toHaveBeenCalledWith('1')
+      await user.type(within(dialog).getByLabelText('Quantity'), '2')
+      await user.selectOptions(within(dialog).getByLabelText('Reason'), 'Damaged')
+      await user.click(within(dialog).getByRole('button', { name: 'Write off' }))
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(create).toHaveBeenCalledWith({
+        productId: '1',
+        receiptId: null,
+        quantity: 2,
+        reason: 'DAMAGED',
+        note: null
+      })
+      await waitFor(() => expect(stockCellOf('Water')).toBe('3'))
+    })
+
+    it('closes on Cancel without writing anything off', async () => {
+      const user = userEvent.setup()
+      const create = vi.fn()
+      window.api.writeOffs = {
+        options: vi.fn().mockResolvedValue({ productName: 'Water', stock: 5, lots: [] }),
+        create
+      } as unknown as Window['api']['writeOffs']
+      render(<ProductsPage />)
+      await waitFor(() => expect(screen.getByText('Water')).toBeInTheDocument())
+
+      await user.click(screen.getByRole('button', { name: 'Write off Water' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Write off — Water (in stock 5)' })
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(create).not.toHaveBeenCalled()
+    })
+  })
+
   it("never shows one product's slow history under another product's History", async () => {
     const user = userEvent.setup()
     ;(window.api.products.list as ReturnType<typeof vi.fn>).mockResolvedValue([
@@ -518,7 +577,9 @@ describe('ProductsPage', () => {
       createdAt: '2026-01-01T00:00:00.000Z',
       referenceId: null,
       billNumber: null,
-      receipt: null
+      receipt: null,
+      writeOff: null,
+      count: null
     }
     window.api.products.stockHistory = vi.fn((productId: string) =>
       productId === '1' ? waterHistory : Promise.resolve([chipsEntry])

@@ -21,6 +21,18 @@ import {
   SaleNotFoundError,
   SaleAlreadyVoidError
 } from './sales-history-repository'
+import { createReturn } from './return-repository'
+import type { SaleLineInput, SaleRecord } from '../../../shared/sale'
+import type { ReturnLineInput } from '../../../shared/returns'
+
+function returnLines(client: DbClient, sale: SaleRecord, lines: ReturnLineInput[]): number {
+  return createReturn(client.db, {
+    saleId: sale.id,
+    reason: 'Customer changed their mind',
+    refundMethod: 'CASH',
+    lines
+  }).refundCents
+}
 
 describe('listSales', () => {
   let dbFile: string
@@ -223,6 +235,44 @@ describe('listSales', () => {
       memberPhone: '0812345678'
     })
   })
+
+  it('reports each sale as not, partly or fully returned with its refunds, keeping the order', () => {
+    const coke = createProduct(client.db, { barcode: '111', name: 'Coke', priceCents: 2000, stock: 50 })
+    const water = createProduct(client.db, { barcode: '222', name: 'Water', priceCents: 1000, stock: 50 })
+    const lineOf = (quantity: number, product = coke): SaleLineInput => ({
+      productId: product.id,
+      productName: product.name,
+      unitPriceCents: product.priceCents,
+      quantity
+    })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'))
+    const none = completeSale(client.db, [lineOf(1)], 'CASH')
+    vi.setSystemTime(new Date('2026-01-02T00:00:00.000Z'))
+    const partly = completeSale(client.db, [lineOf(3)], 'CASH')
+    vi.setSystemTime(new Date('2026-01-03T00:00:00.000Z'))
+    const fully = completeSale(client.db, [lineOf(2), lineOf(1, water)], 'CASH', 300)
+    const orderBefore = listSales(client.db).map((row) => row.id)
+    vi.setSystemTime(new Date('2026-01-04T00:00:00.000Z'))
+    returnLines(client, partly, [{ saleItemId: partly.items[0].id, quantity: 1, restock: true }])
+    // Two separate returns of the two lines, so a direct join would double the rows.
+    const firstRefund = returnLines(client, fully, [
+      { saleItemId: fully.items[0].id, quantity: 2, restock: true }
+    ])
+    const secondRefund = returnLines(client, fully, [
+      { saleItemId: fully.items[1].id, quantity: 1, restock: false }
+    ])
+
+    const list = listSales(client.db)
+
+    expect(list.map((row) => row.id)).toEqual(orderBefore)
+    expect(list.map((row) => [row.id, row.itemCount, row.returnState, row.refundedCents])).toEqual([
+      [fully.id, 2, 'FULL', fully.totalCents],
+      [partly.id, 1, 'PARTIAL', 2000],
+      [none.id, 1, 'NONE', 0]
+    ])
+    expect(firstRefund + secondRefund).toBe(fully.totalCents)
+  })
 })
 
 describe('getSaleWithItems', () => {
@@ -318,6 +368,48 @@ describe('getSaleWithItems', () => {
 
   it('returns undefined for a sale id that does not exist', () => {
     expect(getSaleWithItems(client.db, 'does-not-exist')).toBeUndefined()
+  })
+
+  it('includes every return oldest first with product names, and none for a sale without returns', () => {
+    const coke = createProduct(client.db, { barcode: '111', name: 'Coke', priceCents: 2000, stock: 50 })
+    const water = createProduct(client.db, { barcode: '222', name: 'Water', priceCents: 1000, stock: 50 })
+    const sale = completeSale(
+      client.db,
+      [
+        { productId: coke.id, productName: coke.name, unitPriceCents: coke.priceCents, quantity: 2 },
+        { productId: water.id, productName: water.name, unitPriceCents: water.priceCents, quantity: 1 }
+      ],
+      'CASH'
+    )
+    const plain = completeSale(
+      client.db,
+      [{ productId: coke.id, productName: coke.name, unitPriceCents: coke.priceCents, quantity: 1 }],
+      'CASH'
+    )
+    returnLines(client, sale, [{ saleItemId: sale.items[0].id, quantity: 1, restock: true }])
+    returnLines(client, sale, [
+      { saleItemId: sale.items[0].id, quantity: 1, restock: true },
+      { saleItemId: sale.items[1].id, quantity: 1, restock: false }
+    ])
+
+    const detail = getSaleWithItems(client.db, sale.id)
+
+    expect(detail?.returns).toEqual([
+      expect.objectContaining({
+        refundCents: 2000,
+        reason: 'Customer changed their mind',
+        refundMethod: 'CASH',
+        items: [expect.objectContaining({ productName: 'Coke', quantity: 1, restocked: true })]
+      }),
+      expect.objectContaining({
+        refundCents: 3000,
+        items: [
+          expect.objectContaining({ productName: 'Coke', quantity: 1, restocked: true }),
+          expect.objectContaining({ productName: 'Water', quantity: 1, restocked: false })
+        ]
+      })
+    ])
+    expect(getSaleWithItems(client.db, plain.id)?.returns).toEqual([])
   })
 
   it('omits voidReason/voidedAt for a sale that was never voided', () => {
@@ -513,6 +605,24 @@ describe('voidSale', () => {
     expect(unchanged?.status).toBe('COMPLETED')
     expect(client.db.select().from(saleVoids).where(eq(saleVoids.saleId, sale.id)).all()).toHaveLength(0)
     expect(getProductById(client.db, water.id)?.stock).toBe(stockBeforeVoid)
+  })
+
+  it('refuses to void a bill that has returns, leaving stock and status alone', () => {
+    const water = createProduct(client.db, { barcode: '222', name: 'Water', priceCents: 1000, stock: 10 })
+    const sale = completeSale(
+      client.db,
+      [{ productId: water.id, productName: water.name, unitPriceCents: water.priceCents, quantity: 3 }],
+      'CASH'
+    )
+    returnLines(client, sale, [{ saleItemId: sale.items[0].id, quantity: 1, restock: true }])
+
+    expect(() => voidSale(client.db, sale.id, 'Wrong item')).toThrow(
+      new SaleValidationError('Bill #1 has returns and cannot be voided')
+    )
+
+    expect(getProductById(client.db, water.id)?.stock).toBe(8)
+    expect(getSaleWithItems(client.db, sale.id)?.status).toBe('COMPLETED')
+    expect(client.db.select().from(saleVoids).where(eq(saleVoids.saleId, sale.id)).all()).toHaveLength(0)
   })
 
   it('throws SaleNotFoundError for a sale id that does not exist', () => {

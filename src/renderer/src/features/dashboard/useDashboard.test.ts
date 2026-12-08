@@ -11,11 +11,15 @@ import type { ProductRecord } from '../../../../shared/product'
 
 const todayStats: DashboardStats = {
   current: { salesCents: 4000, orderCount: 2, unitsSold: 5, avgOrderValueCents: 2000 },
-  previous: { salesCents: 2000, orderCount: 1, unitsSold: 2, avgOrderValueCents: 2000 }
+  previous: { salesCents: 2000, orderCount: 1, unitsSold: 2, avgOrderValueCents: 2000 },
+  refunds: { refundCents: 0, returnCount: 0 },
+  writeOffs: { quantity: 0, valueCents: 0, unknownCostQuantity: 0 }
 }
 const sevenDayStats: DashboardStats = {
   current: { salesCents: 9000, orderCount: 5, unitsSold: 12, avgOrderValueCents: 1800 },
-  previous: { salesCents: 8000, orderCount: 4, unitsSold: 10, avgOrderValueCents: 2000 }
+  previous: { salesCents: 8000, orderCount: 4, unitsSold: 10, avgOrderValueCents: 2000 },
+  refunds: { refundCents: 0, returnCount: 0 },
+  writeOffs: { quantity: 0, valueCents: 0, unknownCostQuantity: 0 }
 }
 const hourlyChart: ChartBucket[] = [{ label: '9 AM', totalCents: 4000 }]
 const sevenDayChart: ChartBucket[] = [{ label: 'Mon', totalCents: 9000 }]

@@ -11,6 +11,9 @@ import { createDbClient, type DbClient } from '../client'
 import { sales } from '../schema'
 import { createProduct, updateProduct } from './product-repository'
 import { completeSale } from './sale-repository'
+import { createReturn } from './return-repository'
+import { receiveStock, remainingByReceipt, updateReceiptDetails } from './receiving-repository'
+import { writeOffStock } from './write-off-repository'
 import {
   getDashboardStats,
   getSalesChartData,
@@ -18,13 +21,22 @@ import {
   getLowStockProducts,
   getTopProducts
 } from './dashboard-repository'
-import type { SaleLineInput, PaymentMethod, SaleStatus } from '../../../shared/sale'
+import type { SaleLineInput, PaymentMethod, SaleRecord, SaleStatus } from '../../../shared/sale'
 
 function daysAgoIso(days: number, hour = 12): string {
   const date = new Date()
   date.setDate(date.getDate() - days)
   date.setHours(hour, 0, 0, 0)
   return date.toISOString()
+}
+
+function returnLine(client: DbClient, sale: SaleRecord, index: number, quantity: number): number {
+  return createReturn(client.db, {
+    saleId: sale.id,
+    reason: 'Customer changed their mind',
+    refundMethod: 'CASH',
+    lines: [{ saleItemId: sale.items[index].id, quantity, restock: false }]
+  }).refundCents
 }
 
 function insertRawSale(
@@ -56,7 +68,128 @@ describe('getDashboardStats', () => {
     const result = getDashboardStats(client.db, 'today')
     expect(result).toEqual({
       current: { salesCents: 0, orderCount: 0, unitsSold: 0, avgOrderValueCents: 0 },
-      previous: { salesCents: 0, orderCount: 0, unitsSold: 0, avgOrderValueCents: 0 }
+      previous: { salesCents: 0, orderCount: 0, unitsSold: 0, avgOrderValueCents: 0 },
+      refunds: { refundCents: 0, returnCount: 0 },
+      writeOffs: { quantity: 0, valueCents: 0, unknownCostQuantity: 0 }
+    })
+  })
+
+  it('counts write-offs by the day written off, valued at the tied lot cost as it is now', () => {
+    const food = createProduct(client.db, {
+      barcode: '1',
+      name: 'Cat Food',
+      priceCents: 2000,
+      stock: 0
+    })
+    const receiveLot = (lotNumber: string, unitCostCents: number | null): string => {
+      receiveStock(client.db, {
+        productId: food.id,
+        quantity: 10,
+        expiryDate: null,
+        lotNumber,
+        unitCostCents
+      })
+      return remainingByReceipt(client.db, food.id)[0].receipt.id
+    }
+    const costed = receiveLot('C', 8000)
+    const noCost = receiveLot('N', null)
+    const writeOff = (receiptId: string | null, quantity: number): void => {
+      writeOffStock(client.db, {
+        productId: food.id,
+        receiptId,
+        quantity,
+        reason: 'DAMAGED',
+        note: null
+      })
+    }
+    const referenceDate = new Date(2026, 8, 5, 12)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date(2026, 8, 5, 8))
+      completeSale(
+        client.db,
+        [{ productId: food.id, productName: food.name, unitPriceCents: 2000, quantity: 1 }],
+        'CASH'
+      )
+      vi.setSystemTime(new Date(2026, 8, 4, 10))
+      writeOff(costed, 4) // yesterday
+      vi.setSystemTime(new Date(2026, 8, 5, 9))
+      writeOff(costed, 2)
+      writeOff(null, 3)
+    } finally {
+      vi.useRealTimers()
+    }
+
+    const today = getDashboardStats(client.db, 'today', referenceDate)
+    expect(today.writeOffs).toEqual({ quantity: 5, valueCents: 16000, unknownCostQuantity: 3 })
+    expect(getDashboardStats(client.db, '7days', referenceDate).writeOffs).toEqual({
+      quantity: 9,
+      valueCents: 48000,
+      unknownCostQuantity: 3
+    })
+
+    updateReceiptDetails(client.db, costed, {
+      expiryDate: null,
+      lotNumber: 'C',
+      unitCostCents: 9000
+    })
+    expect(getDashboardStats(client.db, 'today', referenceDate).writeOffs.valueCents).toBe(18000)
+
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date(2026, 8, 5, 10))
+      writeOff(noCost, 1)
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(getDashboardStats(client.db, 'today', referenceDate).writeOffs).toEqual({
+      quantity: 6,
+      valueCents: 18000,
+      unknownCostQuantity: 4
+    })
+    expect(getDashboardStats(client.db, 'today', referenceDate).current).toEqual({
+      salesCents: 2000,
+      orderCount: 1,
+      unitsSold: 1,
+      avgOrderValueCents: 2000
+    })
+  })
+
+  it('counts refunds by the day they were given, leaving the sales figures on the day of sale', () => {
+    const coke = createProduct(client.db, { barcode: '111', name: 'Coke', priceCents: 2000, stock: 50 })
+    const line: SaleLineInput = {
+      productId: coke.id,
+      productName: coke.name,
+      unitPriceCents: coke.priceCents,
+      quantity: 3
+    }
+    const referenceDate = new Date(2026, 8, 5, 12)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date(2026, 8, 3, 10))
+      const older = completeSale(client.db, [line], 'CASH')
+      vi.setSystemTime(new Date(2026, 8, 4, 10))
+      const sale = completeSale(client.db, [line], 'CASH')
+      returnLine(client, older, 0, 1) // yesterday's return
+      vi.setSystemTime(new Date(2026, 8, 5, 9))
+      returnLine(client, sale, 0, 1)
+      returnLine(client, sale, 0, 2)
+    } finally {
+      vi.useRealTimers()
+    }
+
+    const today = getDashboardStats(client.db, 'today', referenceDate)
+    expect(today.current).toEqual({
+      salesCents: 0,
+      orderCount: 0,
+      unitsSold: 0,
+      avgOrderValueCents: 0
+    })
+    expect(today.previous.salesCents).toBe(6000)
+    expect(today.refunds).toEqual({ refundCents: 6000, returnCount: 2 })
+    expect(getDashboardStats(client.db, '7days', referenceDate).refunds).toEqual({
+      refundCents: 8000,
+      returnCount: 3
     })
   })
 
@@ -458,6 +591,29 @@ describe('getTopProducts', () => {
 
   it('returns an empty array when there are no sales', () => {
     expect(getTopProducts(client.db)).toEqual([])
+  })
+
+  it('takes returned units off, ranks by what was kept and drops products returned in full before the limit', () => {
+    const a = createProduct(client.db, { barcode: '1', name: 'A', priceCents: 100, stock: 50 })
+    const b = createProduct(client.db, { barcode: '2', name: 'B', priceCents: 300, stock: 50 })
+    const c = createProduct(client.db, { barcode: '3', name: 'C', priceCents: 200, stock: 50 })
+    const lineOf = (product: typeof a, quantity: number): SaleLineInput => ({
+      productId: product.id,
+      productName: product.name,
+      unitPriceCents: product.priceCents,
+      quantity
+    })
+    const saleA = completeSale(client.db, [lineOf(a, 5), lineOf(c, 4)], 'CASH')
+    const saleB = completeSale(client.db, [lineOf(b, 9)], 'CASH')
+    // One line returned in two rounds: a direct join would count the 5 sold twice.
+    returnLine(client, saleA, 0, 1)
+    returnLine(client, saleA, 0, 1)
+    returnLine(client, saleB, 0, 9)
+
+    expect(getTopProducts(client.db, 3)).toEqual([
+      { productId: c.id, productName: 'C', totalQuantity: 4, totalRevenueCents: 800 },
+      { productId: a.id, productName: 'A', totalQuantity: 3, totalRevenueCents: 300 }
+    ])
   })
 })
 

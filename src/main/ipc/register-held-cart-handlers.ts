@@ -2,6 +2,7 @@ import { ipcMain } from 'electron'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import {
   discardHeldCart,
+  getHeldQuantities,
   holdCart,
   listHeldCarts,
   resumeHeldCart
@@ -16,6 +17,8 @@ function assertHeldCartId(id: unknown): asserts id is string {
 
 export function registerHeldCartHandlers(db: BetterSQLite3Database): void {
   ipcMain.handle('heldCarts:list', (): HeldCartSummary[] => listHeldCarts(db))
+
+  ipcMain.handle('heldCarts:heldQuantities', (): Record<string, number> => getHeldQuantities(db))
 
   // holdCart checks every field of the input itself.
   ipcMain.handle('heldCarts:hold', (_event, input: unknown): HeldCartSummary => holdCart(db, input))

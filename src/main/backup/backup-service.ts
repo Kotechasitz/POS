@@ -37,9 +37,13 @@ export class InvalidBackupError extends Error {
   }
 }
 
-// Thrown when the swap failed after the live database was already closed.
+// Thrown when the swap failed after the live database was already closed. rolledBack is false
+// when the previous data may not be fully back in place.
 export class RestoreSwapError extends Error {
-  constructor(cause: unknown) {
+  constructor(
+    cause: unknown,
+    readonly rolledBack: boolean
+  ) {
     super(`Restore failed while replacing the data: ${errorMessage(cause)}`)
     this.name = 'RestoreSwapError'
   }
@@ -398,17 +402,75 @@ function swapIn(dbPath: string, imagesDir: string, stagedDb: string, stagedImage
     move(stagedDb, dbPath)
     move(stagedImages, imagesDir)
   } catch (err) {
+    let rolledBack = true
     for (const [from, to] of moved.reverse()) {
       try {
         fs.renameSync(to, from)
       } catch {
         // best effort: the safety backup still holds the previous data
+        rolledBack = false
       }
     }
-    throw err
+    throw new RestoreSwapError(err, rolledBack)
   }
-  fs.rmSync(dbAside, { force: true })
-  fs.rmSync(imagesAside, { recursive: true, force: true })
+}
+
+// The restore is already done: a copy left behind only takes disk space until the next restore.
+function removeAsideCopies(dbPath: string, imagesDir: string): string | null {
+  try {
+    fs.rmSync(`${dbPath}.pre-restore`, { force: true })
+    fs.rmSync(`${imagesDir}.pre-restore`, { recursive: true, force: true })
+    return null
+  } catch (err) {
+    return errorMessage(err)
+  }
+}
+
+// A restore whose rollback failed, or a crash mid-swap, can leave the live data only in its
+// .pre-restore copy. Puts it back before the database is opened, so the app never starts on a new
+// empty database while the real data sits aside. A crash after the restored database moved in but
+// before its images did finishes the swap instead, so that database never runs with the old images.
+export function recoverInterruptedRestore(dbPath: string, imagesDir: string): void {
+  const stagedImages = stagedPath(imagesDir)
+  const imagesAside = `${imagesDir}.pre-restore`
+  const restoredDbIsLive =
+    fs.existsSync(dbPath) && fs.existsSync(`${dbPath}.pre-restore`) && fs.existsSync(stagedImages)
+  putBack(dbPath, `${dbPath}.pre-restore`)
+  if (restoredDbIsLive && !fs.existsSync(imagesDir)) {
+    try {
+      fs.renameSync(stagedImages, imagesDir)
+      return
+    } catch (err) {
+      if (!fs.existsSync(imagesAside)) {
+        throw notPutBack('The images of a restore that did not finish are', stagedImages, err)
+      }
+      // Out-of-date pictures beat a shop that can't open: the previous images go back instead.
+      console.error('Could not move the restored images in; putting the previous ones back', err)
+    }
+  }
+  putBack(imagesDir, imagesAside)
+}
+
+function putBack(live: string, aside: string): void {
+  if (fs.existsSync(live) || !fs.existsSync(aside)) {
+    return
+  }
+  try {
+    fs.renameSync(aside, live)
+  } catch (err) {
+    throw notPutBack('The data from before a failed restore is', aside, err)
+  }
+}
+
+function notPutBack(what: string, source: string, err: unknown): Error {
+  return new Error(
+    `${what} in ${source} and could not be put back ` +
+      `(${errorMessage(err)}). Close any program that may be using it and open the POS again.`
+  )
+}
+
+function stagedPath(live: string): string {
+  return `${live}.restore-tmp`
 }
 
 export interface RestoreOptions {
@@ -418,6 +480,9 @@ export interface RestoreOptions {
   imagesDir: string
   sqlite: Database.Database
   closeDb: () => void
+  // Runs once the backup is staged, checked and the safety backup taken, before the database is
+  // closed or any live file moves; throwing from it cancels the restore with the data untouched.
+  beforeSwap: () => void
   keep?: number
   now?: Date
 }
@@ -432,8 +497,8 @@ export async function restoreBackup(options: RestoreOptions): Promise<BackupOutc
     throw new BackupNotFoundError(String(name))
   }
 
-  const stagedDb = `${dbPath}.restore-tmp`
-  const stagedImages = `${imagesDir}.restore-tmp`
+  const stagedDb = stagedPath(dbPath)
+  const stagedImages = stagedPath(imagesDir)
   try {
     await stageRestore(path.join(backupRoot, name), stagedDb, stagedImages)
     validateStagedDatabase(stagedDb)
@@ -449,15 +514,22 @@ export async function restoreBackup(options: RestoreOptions): Promise<BackupOutc
     // kept even when the clock is behind and it sorts oldest.
     await pruneBackups(backupRoot, { keep: options.keep, protect: [safety.name, name] })
 
+    options.beforeSwap()
     closeDb()
-    try {
-      swapIn(dbPath, imagesDir, stagedDb, stagedImages)
-    } catch (err) {
-      throw new RestoreSwapError(err)
-    }
-    return outcome
+    swapIn(dbPath, imagesDir, stagedDb, stagedImages)
+    const cleanupError = removeAsideCopies(dbPath, imagesDir)
+    return cleanupError === null
+      ? outcome
+      : {
+          ...outcome,
+          error: `Restored, but the copy of the previous data could not be deleted: ${cleanupError}`
+        }
   } catch (err) {
-    discardStaged(stagedDb, stagedImages)
+    // After an incomplete rollback a staged copy may be the only live-ready copy of some data;
+    // the next restore's staging removes what is left.
+    if (!(err instanceof RestoreSwapError && !err.rolledBack)) {
+      discardStaged(stagedDb, stagedImages)
+    }
     throw err
   }
 }

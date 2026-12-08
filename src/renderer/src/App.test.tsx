@@ -17,12 +17,22 @@ describe('App', () => {
         complete: vi.fn()
       },
       heldCarts: {
+        list: vi.fn().mockResolvedValue([]),
+        heldQuantities: vi.fn().mockResolvedValue({})
+      },
+      categories: {
         list: vi.fn().mockResolvedValue([])
+      },
+      stockCount: {
+        list: vi.fn().mockResolvedValue([]),
+        currentStock: vi.fn()
       },
       dashboard: {
         stats: vi.fn().mockResolvedValue({
           current: { salesCents: 0, orderCount: 0, unitsSold: 0, avgOrderValueCents: 0 },
-          previous: { salesCents: 0, orderCount: 0, unitsSold: 0, avgOrderValueCents: 0 }
+          previous: { salesCents: 0, orderCount: 0, unitsSold: 0, avgOrderValueCents: 0 },
+          refunds: { refundCents: 0, returnCount: 0 },
+          writeOffs: { quantity: 0, valueCents: 0, unknownCostQuantity: 0 }
         }),
         chartData: vi.fn().mockResolvedValue([]),
         paymentBreakdown: vi.fn().mockResolvedValue([]),
@@ -131,6 +141,22 @@ describe('App', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Add Product' })).toBeInTheDocument()
     )
+  })
+
+  it('has a Stock Count tab right after Products, which opens the Stock Count screen', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    const tabs = within(screen.getByRole('navigation'))
+      .getAllByRole('button')
+      .map((tab) => tab.textContent)
+
+    expect(tabs.indexOf('Stock Count')).toBe(tabs.indexOf('Products') + 1)
+
+    await user.click(screen.getByRole('button', { name: 'Stock Count' }))
+
+    expect(screen.getByRole('heading', { name: 'Stock Count' })).toBeInTheDocument()
+    expect(await screen.findByText('No counts saved yet.')).toBeInTheDocument()
+    expect(window.api.stockCount.list).toHaveBeenCalled()
   })
 
   it('switches to the Dashboard screen when its tab is clicked', async () => {

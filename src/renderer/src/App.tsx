@@ -6,8 +6,17 @@ import SalesHistoryPage from './features/sales-history/SalesHistoryPage'
 import BackupPage from './features/backup/BackupPage'
 import MembersPage from './features/members/MembersPage'
 import ReceiptSettingsPage from './features/receipt/ReceiptSettingsPage'
+import StockCountPage from './features/stock-count/StockCountPage'
 
-type Tab = 'pos' | 'products' | 'dashboard' | 'salesHistory' | 'members' | 'backup' | 'receipt'
+type Tab =
+  | 'pos'
+  | 'products'
+  | 'stockCount'
+  | 'dashboard'
+  | 'salesHistory'
+  | 'members'
+  | 'backup'
+  | 'receipt'
 
 function App(): React.JSX.Element {
   const [tab, setTab] = useState<Tab>('pos')
@@ -28,6 +37,13 @@ function App(): React.JSX.Element {
           onClick={() => setTab('products')}
         >
           Products
+        </button>
+        <button
+          type="button"
+          className={`nav-tab ${tab === 'stockCount' ? 'is-active' : ''}`}
+          onClick={() => setTab('stockCount')}
+        >
+          Stock Count
         </button>
         <button
           type="button"
@@ -68,6 +84,7 @@ function App(): React.JSX.Element {
       <div className="app-content">
         {tab === 'pos' && <PosPage />}
         {tab === 'products' && <ProductsPage />}
+        {tab === 'stockCount' && <StockCountPage />}
         {tab === 'dashboard' && <DashboardPage />}
         {tab === 'salesHistory' && <SalesHistoryPage />}
         {tab === 'members' && <MembersPage />}

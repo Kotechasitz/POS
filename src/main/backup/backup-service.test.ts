@@ -10,6 +10,7 @@ import {
   needsStartupBackup,
   pruneBackups,
   readLastDataWrite,
+  recoverInterruptedRestore,
   restoreBackup,
   runBackupSafely,
   startBackup,
@@ -259,7 +260,8 @@ describe('backup service', () => {
         dbPath,
         imagesDir,
         sqlite: client.sqlite,
-        closeDb: () => client.sqlite.close()
+        closeDb: () => client.sqlite.close(),
+        beforeSwap: () => {}
       })
 
       expect(await needsStartupBackup(backupRoot, await readLastDataWrite(dbPath))).toBe(false)
@@ -428,9 +430,19 @@ describe('backup service', () => {
   describe('restoreBackup', () => {
     function restoreOptions(
       name: unknown,
-      closeDb: () => void = () => client.sqlite.close()
+      closeDb: () => void = () => client.sqlite.close(),
+      beforeSwap: () => void = () => {}
     ): Parameters<typeof restoreBackup>[0] {
-      return { name, backupRoot, dbPath, imagesDir, sqlite: client.sqlite, closeDb, now: at(50) }
+      return {
+        name,
+        backupRoot,
+        dbPath,
+        imagesDir,
+        sqlite: client.sqlite,
+        closeDb,
+        beforeSwap,
+        now: at(50)
+      }
     }
 
     function expectNoStagedLeftovers(): void {
@@ -551,6 +563,56 @@ describe('backup service', () => {
       expect(closeDb).not.toHaveBeenCalled()
       expect(productNames(dbPath)).toEqual(['Current'])
       expect(fs.readdirSync(backupRoot).sort()).toEqual(before)
+      expectNoStagedLeftovers()
+    })
+
+    it('calls beforeSwap once, after the safety backup and before the database is closed', async () => {
+      addProduct('Old')
+      const backup = await createBackup(client.sqlite, imagesDir, backupRoot, at(0))
+      const calls: string[] = []
+      const closeDb = vi.fn(() => {
+        calls.push('close')
+        client.sqlite.close()
+      })
+
+      await restoreBackup(
+        restoreOptions(backup.name, closeDb, () =>
+          calls.push(`beforeSwap, ${fs.readdirSync(backupRoot).length} backups`)
+        )
+      )
+
+      expect(calls).toEqual(['beforeSwap, 2 backups', 'close'])
+    })
+
+    it('never calls beforeSwap for an invalid backup', async () => {
+      addProduct('Current')
+      const backup = await createBackup(client.sqlite, imagesDir, backupRoot, at(0))
+      fs.writeFileSync(path.join(backupRoot, backup.name, 'pos.db'), 'not a sqlite file')
+      const beforeSwap = vi.fn()
+
+      await expect(restoreBackup(restoreOptions(backup.name, vi.fn(), beforeSwap))).rejects.toThrow(
+        InvalidBackupError
+      )
+
+      expect(beforeSwap).not.toHaveBeenCalled()
+    })
+
+    it('cancels with the live data untouched and nothing staged left when beforeSwap throws', async () => {
+      addProduct('Current')
+      const backup = await createBackup(client.sqlite, imagesDir, backupRoot, at(0))
+      addProduct('Later')
+      const closeDb = vi.fn()
+
+      await expect(
+        restoreBackup(
+          restoreOptions(backup.name, closeDb, () => {
+            throw new Error('cannot save the flag')
+          })
+        )
+      ).rejects.toThrow('cannot save the flag')
+
+      expect(closeDb).not.toHaveBeenCalled()
+      expect(productNames(dbPath)).toEqual(['Current', 'Later'])
       expectNoStagedLeftovers()
     })
 
@@ -713,15 +775,235 @@ describe('backup service', () => {
       fs.writeFileSync(path.join(`${dbPath}.pre-restore`, 'blocker.txt'), 'x')
       const closeDb = vi.fn(() => client.sqlite.close())
 
-      await expect(restoreBackup(restoreOptions(backup.name, closeDb))).rejects.toThrow(
-        RestoreSwapError
+      const error = await restoreBackup(restoreOptions(backup.name, closeDb)).catch(
+        (err: unknown) => err
       )
 
+      expect(error).toBeInstanceOf(RestoreSwapError)
+      expect(error).toMatchObject({ rolledBack: true })
       expect(closeDb).toHaveBeenCalledTimes(1)
       expect(productNames(dbPath)).toEqual(['New', 'Old'])
       expect(fs.readdirSync(imagesDir)).toEqual(['old.png'])
       expect(fs.existsSync(`${dbPath}.restore-tmp`)).toBe(false)
       expect(fs.existsSync(`${imagesDir}.restore-tmp`)).toBe(false)
+    })
+
+    function failRenames(shouldFail: (from: string, to: string) => boolean): void {
+      const realRename = fs.renameSync
+      vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+        if (shouldFail(String(from), String(to))) {
+          throw new Error('EBUSY: resource busy or locked')
+        }
+        realRename(from, to)
+      })
+    }
+
+    const movingImagesIn = (from: string): boolean => from === `${imagesDir}.restore-tmp`
+
+    it('puts the previous data back over the restored copy when undoing the database move-in fails', async () => {
+      addProduct('Old')
+      const backup = await createBackup(client.sqlite, imagesDir, backupRoot, at(0))
+      addProduct('New')
+      failRenames(
+        (from, to) => movingImagesIn(from) || (from === dbPath && to === `${dbPath}.restore-tmp`)
+      )
+
+      const error = await restoreBackup(restoreOptions(backup.name)).catch((err: unknown) => err)
+
+      expect(error).toBeInstanceOf(RestoreSwapError)
+      expect(error).toMatchObject({ rolledBack: false })
+      expect(productNames(dbPath)).toEqual(['New', 'Old'])
+    })
+
+    it('keeps every copy, and recovery brings the previous data back, when the database cannot be moved back', async () => {
+      addProduct('Old')
+      const backup = await createBackup(client.sqlite, imagesDir, backupRoot, at(0))
+      addProduct('New')
+      failRenames((from) => movingImagesIn(from) || from === `${dbPath}.pre-restore`)
+
+      const error = await restoreBackup(restoreOptions(backup.name)).catch((err: unknown) => err)
+
+      expect(error).toMatchObject({ rolledBack: false })
+      expect(fs.existsSync(dbPath)).toBe(false)
+      expect(productNames(`${dbPath}.pre-restore`)).toEqual(['New', 'Old'])
+      expect(productNames(`${dbPath}.restore-tmp`)).toEqual(['Old'])
+
+      vi.restoreAllMocks()
+      recoverInterruptedRestore(dbPath, imagesDir)
+
+      expect(productNames(dbPath)).toEqual(['New', 'Old'])
+      expect(fs.existsSync(`${dbPath}.pre-restore`)).toBe(false)
+    })
+
+    it('keeps the previous images, and recovery brings them back, when they cannot be moved back', async () => {
+      addProduct('Old')
+      fs.writeFileSync(path.join(imagesDir, 'old.png'), 'old-image')
+      const backup = await createBackup(client.sqlite, imagesDir, backupRoot, at(0))
+      addProduct('New')
+      fs.writeFileSync(path.join(imagesDir, 'new.png'), 'new-image')
+      failRenames((from) => movingImagesIn(from) || from === `${imagesDir}.pre-restore`)
+
+      const error = await restoreBackup(restoreOptions(backup.name)).catch((err: unknown) => err)
+
+      expect(error).toMatchObject({ rolledBack: false })
+      expect(productNames(dbPath)).toEqual(['New', 'Old'])
+      expect(fs.existsSync(imagesDir)).toBe(false)
+      expect(fs.readdirSync(`${imagesDir}.pre-restore`).sort()).toEqual(['new.png', 'old.png'])
+
+      vi.restoreAllMocks()
+      recoverInterruptedRestore(dbPath, imagesDir)
+
+      expect(fs.readdirSync(imagesDir).sort()).toEqual(['new.png', 'old.png'])
+    })
+
+    it('reports a finished restore whose old copy could not be deleted as a success, with the safety backup', async () => {
+      addProduct('Old')
+      const backup = await createBackup(client.sqlite, imagesDir, backupRoot, at(0))
+      addProduct('New')
+      const imagesAside = `${imagesDir}.pre-restore`
+      const realRm = fs.rmSync
+      let imagesAsideRemovals = 0
+      vi.spyOn(fs, 'rmSync').mockImplementation((target, options) => {
+        if (String(target) === imagesAside && ++imagesAsideRemovals === 2) {
+          throw new Error('EPERM: operation not permitted')
+        }
+        realRm(target, options)
+      })
+
+      const outcome = await restoreBackup(restoreOptions(backup.name))
+
+      expect(outcome.success).toBe(true)
+      expect(outcome.path).not.toBeNull()
+      expect(productNames(path.join(outcome.path!, 'pos.db'))).toEqual(['New', 'Old'])
+      expect(outcome.error).toContain('could not be deleted')
+      expect(outcome.error).toContain('EPERM')
+      expect(productNames(dbPath)).toEqual(['Old'])
+    })
+  })
+
+  describe('recoverInterruptedRestore', () => {
+    it('changes nothing when the live data is in place, even with a copy left aside', () => {
+      addProduct('Live')
+      client.sqlite.close()
+      fs.copyFileSync(dbPath, `${dbPath}.pre-restore`)
+
+      recoverInterruptedRestore(dbPath, imagesDir)
+
+      expect(productNames(dbPath)).toEqual(['Live'])
+      expect(fs.existsSync(`${dbPath}.pre-restore`)).toBe(true)
+      expect(fs.existsSync(imagesDir)).toBe(true)
+    })
+
+    it('refuses to go on, naming where the data is, and moves nothing when it cannot be put back', () => {
+      addProduct('Live')
+      client.sqlite.close()
+      fs.renameSync(dbPath, `${dbPath}.pre-restore`)
+      vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+        throw new Error('EBUSY: resource busy or locked')
+      })
+
+      expect(() => recoverInterruptedRestore(dbPath, imagesDir)).toThrow(`${dbPath}.pre-restore`)
+      vi.restoreAllMocks()
+      expect(fs.existsSync(dbPath)).toBe(false)
+      expect(productNames(`${dbPath}.pre-restore`)).toEqual(['Live'])
+    })
+
+    // Leaves the files as the restore's swap does after its first `moves` renames, as if the
+    // process died right there.
+    function crashMidSwap(moves: number): void {
+      addProduct('Live')
+      fs.writeFileSync(path.join(imagesDir, 'live.png'), 'live-image')
+      client.sqlite.close()
+      const stagedDb = `${dbPath}.restore-tmp`
+      const stagedImages = `${imagesDir}.restore-tmp`
+      fs.copyFileSync(dbPath, stagedDb)
+      const staged = new Database(stagedDb)
+      staged.prepare("UPDATE products SET name = 'Restored'").run()
+      staged.close()
+      fs.mkdirSync(stagedImages)
+      fs.writeFileSync(path.join(stagedImages, 'restored.png'), 'restored-image')
+      const swap: [string, string][] = [
+        [dbPath, `${dbPath}.pre-restore`],
+        [imagesDir, `${imagesDir}.pre-restore`],
+        [stagedDb, dbPath],
+        [stagedImages, imagesDir]
+      ]
+      for (const [from, to] of swap.slice(0, moves)) {
+        fs.renameSync(from, to)
+      }
+    }
+
+    it.each([
+      { moves: 1, data: 'Live', image: 'live.png' },
+      { moves: 2, data: 'Live', image: 'live.png' },
+      { moves: 3, data: 'Restored', image: 'restored.png' },
+      { moves: 4, data: 'Restored', image: 'restored.png' }
+    ])(
+      'leaves matching data and images after a crash $moves renames into the swap',
+      ({ moves, data, image }) => {
+        crashMidSwap(moves)
+
+        recoverInterruptedRestore(dbPath, imagesDir)
+
+        expect(productNames(dbPath)).toEqual([data])
+        expect(fs.readdirSync(imagesDir)).toEqual([image])
+      }
+    )
+
+    it('moves the restored images in, not the previous ones, after a crash between the database and the images moving in', () => {
+      crashMidSwap(3)
+
+      recoverInterruptedRestore(dbPath, imagesDir)
+
+      expect(fs.existsSync(`${imagesDir}.restore-tmp`)).toBe(false)
+      expect(fs.readdirSync(`${imagesDir}.pre-restore`)).toEqual(['live.png'])
+    })
+
+    function failRestoredImagesMove(): void {
+      const realRename = fs.renameSync
+      vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+        if (String(from) === `${imagesDir}.restore-tmp`) {
+          throw new Error('EBUSY: resource busy or locked')
+        }
+        realRename(from, to)
+      })
+    }
+
+    it('puts the previous images back, logging why, when the restored images cannot be moved in', () => {
+      crashMidSwap(3)
+      failRestoredImagesMove()
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+      recoverInterruptedRestore(dbPath, imagesDir)
+
+      expect(error).toHaveBeenCalledTimes(1)
+      expect(productNames(dbPath)).toEqual(['Restored'])
+      expect(fs.readdirSync(imagesDir)).toEqual(['live.png'])
+      expect(fs.readdirSync(`${imagesDir}.restore-tmp`)).toEqual(['restored.png'])
+    })
+
+    it('refuses to go on, moving nothing, when neither the restored nor the previous images can be moved in', () => {
+      crashMidSwap(3)
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+        throw new Error('EBUSY: resource busy or locked')
+      })
+
+      expect(() => recoverInterruptedRestore(dbPath, imagesDir)).toThrow(`${imagesDir}.pre-restore`)
+      vi.restoreAllMocks()
+      expect(fs.existsSync(imagesDir)).toBe(false)
+      expect(fs.readdirSync(`${imagesDir}.restore-tmp`)).toEqual(['restored.png'])
+      expect(fs.readdirSync(`${imagesDir}.pre-restore`)).toEqual(['live.png'])
+    })
+
+    it('refuses to go on, naming the restored images, when they cannot be moved in and there are no previous ones', () => {
+      crashMidSwap(3)
+      fs.rmSync(`${imagesDir}.pre-restore`, { recursive: true })
+      failRestoredImagesMove()
+
+      expect(() => recoverInterruptedRestore(dbPath, imagesDir)).toThrow(`${imagesDir}.restore-tmp`)
+      vi.restoreAllMocks()
+      expect(fs.existsSync(imagesDir)).toBe(false)
     })
   })
 })

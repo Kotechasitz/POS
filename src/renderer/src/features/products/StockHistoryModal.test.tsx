@@ -30,6 +30,8 @@ function entry(overrides: Partial<StockHistoryEntry>): StockHistoryEntry {
     referenceId: null,
     billNumber: null,
     receipt: null,
+    writeOff: null,
+    count: null,
     ...overrides
   }
 }
@@ -119,6 +121,77 @@ describe('StockHistoryModal', () => {
     expect(await screen.findByRole('cell', { name: 'Received' })).toBeInTheDocument()
   })
 
+  describe('write-offs and stock counts', () => {
+    function rowOf(label: string): Promise<HTMLElement> {
+      return screen
+        .findByRole('cell', { name: label })
+        .then((cell) => cell.closest('tr') as HTMLElement)
+    }
+
+    it('labels a write-off Written off and shows its reason, note, lot and expiry, with no Edit', async () => {
+      stockHistory.mockResolvedValue([
+        entry({
+          id: 'h1',
+          type: 'WRITE_OFF',
+          quantity: -4,
+          writeOff: {
+            reason: 'EXPIRED',
+            note: 'Found on the back shelf',
+            lotNumber: 'L-2311',
+            expiryDate: '2026-12-01'
+          }
+        })
+      ])
+      render(<StockHistoryModal product={coke} onClose={vi.fn()} />)
+
+      const row = await rowOf('Written off')
+      expect(
+        within(row)
+          .getAllByRole('cell')
+          .slice(1)
+          .map((cell) => cell.textContent)
+      ).toEqual(['Written off', '-4', '—'])
+      expect(
+        screen.getByText(
+          'Reason: Expired · Note: Found on the back shelf · Lot number: L-2311 · Expiry date: 2026-12-01'
+        )
+      ).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^Edit/ })).not.toBeInTheDocument()
+    })
+
+    it('shows only the reason for a write-off with no note that was not tied to a lot', async () => {
+      stockHistory.mockResolvedValue([
+        entry({
+          id: 'h1',
+          type: 'WRITE_OFF',
+          quantity: -1,
+          writeOff: { reason: 'DAMAGED', note: null, lotNumber: null, expiryDate: null }
+        })
+      ])
+      render(<StockHistoryModal product={coke} onClose={vi.fn()} />)
+
+      await rowOf('Written off')
+      expect(screen.getByText('Reason: Damaged')).toBeInTheDocument()
+    })
+
+    it('labels a count Stock count and shows what was counted against the system, with no Edit', async () => {
+      stockHistory.mockResolvedValue([
+        entry({
+          id: 'h1',
+          type: 'COUNT',
+          quantity: -2,
+          count: { systemQuantity: 12, countedQuantity: 10 }
+        })
+      ])
+      render(<StockHistoryModal product={coke} onClose={vi.fn()} />)
+
+      const row = await rowOf('Stock count')
+      expect(within(row).getAllByRole('cell')[2]).toHaveTextContent('-2')
+      expect(screen.getByText('Counted 10 · system 12')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /^Edit/ })).not.toBeInTheDocument()
+    })
+  })
+
   describe('receipt details', () => {
     const receipt: ReceiptDetails = {
       id: 'r1',
@@ -153,6 +226,42 @@ describe('StockHistoryModal', () => {
       expect(screen.getByRole('button', { name: editReceived })).toHaveTextContent('Edit')
       const saleRow = screen.getByRole('cell', { name: '#7' }).closest('tr') as HTMLElement
       expect(within(saleRow).queryByRole('button')).not.toBeInTheDocument()
+    })
+
+    it('labels a return row as Returned with its bill, blank details and an Edit button', async () => {
+      const returned = entry({
+        id: 'h4',
+        type: 'RETURN',
+        quantity: 1,
+        billNumber: 42,
+        receipt: {
+          ...receipt,
+          id: 'r4',
+          source: 'RETURN',
+          quantity: 1,
+          expiryDate: null,
+          lotNumber: null,
+          unitCostCents: null
+        }
+      })
+      stockHistory.mockResolvedValue([returned])
+      render(<StockHistoryModal product={coke} onClose={vi.fn()} />)
+
+      const row = (await screen.findByRole('cell', { name: 'Returned' })).closest(
+        'tr'
+      ) as HTMLElement
+      expect(
+        within(row)
+          .getAllByRole('cell')
+          .slice(1)
+          .map((cell) => cell.textContent)
+      ).toEqual(['Returned', '+1', '#42'])
+      expect(screen.getByText('Expiry date: — · Lot number: — · Unit cost: —')).toBeInTheDocument()
+      expect(
+        screen.getByRole('button', {
+          name: `Edit receipt details for Returned ${formatDateTime(returned.createdAt)}`
+        })
+      ).toBeInTheDocument()
     })
 
     it('names each Edit button after its own row', async () => {

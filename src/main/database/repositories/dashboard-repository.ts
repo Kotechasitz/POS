@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
-import { products, sales, saleItems } from '../schema'
+import { products, sales, saleItems, saleReturns, stockReceipts, stockWriteOffs } from '../schema'
+import { returnedPerSaleItem } from './return-repository'
 import type {
   DashboardPeriod,
   DashboardStats,
@@ -103,9 +104,42 @@ export function getDashboardStats(
   referenceDate: Date = new Date()
 ): DashboardStats {
   const window = getPeriodWindow(period, referenceDate)
+  // By the day of the refund: the sale it belongs to may be in an earlier period.
+  const refunds = db
+    .select({
+      refundCents: sql<number>`COALESCE(SUM(${saleReturns.refundCents}), 0)`,
+      returnCount: sql<number>`COUNT(*)`
+    })
+    .from(saleReturns)
+    .where(
+      and(
+        gte(saleReturns.createdAt, window.currentStart.toISOString()),
+        lt(saleReturns.createdAt, window.currentEnd.toISOString())
+      )
+    )
+    .get()!
+  // Valued at the tied lot's cost as it is now, so fixing a mistyped cost fixes this figure too.
+  // receipt_id is the lot's primary key, so the join never repeats a write-off.
+  const writeOffs = db
+    .select({
+      quantity: sql<number>`COALESCE(SUM(${stockWriteOffs.quantity}), 0)`,
+      valueCents: sql<number>`COALESCE(SUM(${stockWriteOffs.quantity} * ${stockReceipts.unitCostCents}), 0)`,
+      unknownCostQuantity: sql<number>`COALESCE(SUM(CASE WHEN ${stockReceipts.unitCostCents} IS NULL THEN ${stockWriteOffs.quantity} END), 0)`
+    })
+    .from(stockWriteOffs)
+    .leftJoin(stockReceipts, eq(stockReceipts.id, stockWriteOffs.receiptId))
+    .where(
+      and(
+        gte(stockWriteOffs.createdAt, window.currentStart.toISOString()),
+        lt(stockWriteOffs.createdAt, window.currentEnd.toISOString())
+      )
+    )
+    .get()!
   return {
     current: getPeriodStats(db, window.currentStart, window.currentEnd),
-    previous: getPeriodStats(db, window.previousStart, window.previousEnd)
+    previous: getPeriodStats(db, window.previousStart, window.previousEnd),
+    refunds,
+    writeOffs
   }
 }
 
@@ -201,19 +235,24 @@ export function getLowStockProducts(
 }
 
 export function getTopProducts(db: BetterSQLite3Database, limit: number = 5): TopProduct[] {
+  const returned = returnedPerSaleItem(db)
+  const returnedQuantity = sql`COALESCE(${returned.quantity}, 0)`
+  const keptQuantity = sql<number>`SUM(${saleItems.quantity} - ${returnedQuantity})`
   return db
     .select({
       productId: saleItems.productId,
       productName: products.name,
-      totalQuantity: sql<number>`SUM(${saleItems.quantity})`,
-      totalRevenueCents: sql<number>`SUM(${saleItems.totalCents})`
+      totalQuantity: keptQuantity,
+      totalRevenueCents: sql<number>`SUM(${saleItems.totalCents} - ${returnedQuantity} * ${saleItems.priceCents})`
     })
     .from(saleItems)
     .innerJoin(sales, eq(saleItems.saleId, sales.id))
     .innerJoin(products, eq(saleItems.productId, products.id))
+    .leftJoin(returned, eq(returned.saleItemId, saleItems.id))
     .where(eq(sales.status, 'COMPLETED'))
     .groupBy(saleItems.productId, products.name)
-    .orderBy(desc(sql`SUM(${saleItems.quantity})`))
+    .having(sql`${keptQuantity} > 0`)
+    .orderBy(desc(keptQuantity))
     .limit(limit)
     .all()
 }

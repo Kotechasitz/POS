@@ -26,11 +26,64 @@ describe('database schema', () => {
       'products',
       'receipt_settings',
       'sale_items',
+      'sale_return_items',
+      'sale_returns',
       'sale_voids',
       'sales',
+      'stock_count_items',
+      'stock_counts',
       'stock_receipts',
-      'stock_transactions'
+      'stock_transactions',
+      'stock_write_offs'
     ])
+    sqlite.close()
+  })
+
+  it('indexes write-offs by lot, product and date, count lines by count, and links each to one ledger row', () => {
+    const sqlite = new Database(':memory:')
+    migrate(drizzle(sqlite), { migrationsFolder: './drizzle' })
+    const planOf = (query: string): string =>
+      sqlite
+        .prepare(`EXPLAIN QUERY PLAN ${query}`)
+        .all('x')
+        .map((row) => (row as { detail: string }).detail)
+        .join(' ')
+
+    expect(planOf('SELECT * FROM stock_write_offs WHERE receipt_id = ?')).toContain(
+      'USING INDEX stock_write_offs_receipt_id_idx'
+    )
+    expect(planOf('SELECT * FROM stock_write_offs WHERE product_id = ?')).toContain(
+      'USING INDEX stock_write_offs_product_id_idx'
+    )
+    expect(planOf('SELECT * FROM stock_write_offs WHERE created_at >= ?')).toContain(
+      'USING INDEX stock_write_offs_created_at_idx'
+    )
+    expect(planOf('SELECT * FROM stock_count_items WHERE count_id = ?')).toContain(
+      'USING INDEX stock_count_items_count_id_idx'
+    )
+
+    sqlite.exec(
+      "INSERT INTO products (id, barcode, name, price_cents, created_at, updated_at) VALUES ('p1', '1', 'A', 100, 'x', 'x');" +
+        "INSERT INTO stock_transactions (id, product_id, type, quantity, created_at) VALUES ('t1', 'p1', 'WRITE_OFF', -1, 'x');" +
+        "INSERT INTO stock_counts (id, started_at, created_at) VALUES ('c1', 'x', 'x')"
+    )
+    const writeOff = sqlite.prepare(
+      "INSERT INTO stock_write_offs (id, product_id, stock_transaction_id, quantity, reason, created_at) VALUES (?, 'p1', 't1', 1, 'DAMAGED', 'x')"
+    )
+    writeOff.run('w1')
+    expect(() => writeOff.run('w2')).toThrow(
+      /UNIQUE constraint failed: stock_write_offs.stock_transaction_id/
+    )
+    const countItem = sqlite.prepare(
+      "INSERT INTO stock_count_items (id, count_id, product_id, system_quantity, counted_quantity, stock_transaction_id) VALUES (?, 'c1', 'p1', 1, 0, ?)"
+    )
+    countItem.run('i1', 't1')
+    expect(() => countItem.run('i2', 't1')).toThrow(
+      /UNIQUE constraint failed: stock_count_items.stock_transaction_id/
+    )
+    // Lines with no difference have no ledger row; several of them are allowed.
+    countItem.run('i3', null)
+    countItem.run('i4', null)
     sqlite.close()
   })
 
@@ -81,6 +134,28 @@ describe('database schema', () => {
       .map((row) => (row as { detail: string }).detail)
 
     expect(plan.join(' ')).toContain('USING INDEX sales_member_id_idx')
+    sqlite.close()
+  })
+
+  it('indexes returns by sale and by date, and return lines by bill line', () => {
+    const sqlite = new Database(':memory:')
+    migrate(drizzle(sqlite), { migrationsFolder: './drizzle' })
+    const planOf = (query: string): string =>
+      sqlite
+        .prepare(`EXPLAIN QUERY PLAN ${query}`)
+        .all('x')
+        .map((row) => (row as { detail: string }).detail)
+        .join(' ')
+
+    expect(planOf('SELECT * FROM sale_returns WHERE sale_id = ?')).toContain(
+      'USING INDEX sale_returns_sale_id_idx'
+    )
+    expect(planOf('SELECT * FROM sale_returns WHERE created_at >= ?')).toContain(
+      'USING INDEX sale_returns_created_at_idx'
+    )
+    expect(planOf('SELECT * FROM sale_return_items WHERE sale_item_id = ?')).toContain(
+      'USING INDEX sale_return_items_sale_item_id_idx'
+    )
     sqlite.close()
   })
 

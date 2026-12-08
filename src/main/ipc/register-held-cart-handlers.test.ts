@@ -41,10 +41,33 @@ describe('registerHeldCartHandlers', () => {
   it('registers every heldCarts channel', () => {
     expect([...handlers.keys()].sort()).toEqual([
       'heldCarts:discard',
+      'heldCarts:heldQuantities',
       'heldCarts:hold',
       'heldCarts:list',
       'heldCarts:resume'
     ])
+  })
+
+  it('sums the held quantity of each product', () => {
+    const coke = createProduct(client.db, {
+      barcode: '111',
+      name: 'Coke',
+      priceCents: 2000,
+      stock: 5
+    })
+    for (const quantity of [2, 1]) {
+      handlers.get('heldCarts:hold')!(
+        {},
+        {
+          label: '',
+          memberId: null,
+          discount: { mode: 'BAHT', input: '' },
+          items: [{ productId: coke.id, quantity, unitPriceCents: 2000 }]
+        }
+      )
+    }
+
+    expect(handlers.get('heldCarts:heldQuantities')!({})).toEqual({ [coke.id]: 3 })
   })
 
   it('holds, lists, resumes and discards a cart', () => {

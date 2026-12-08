@@ -18,6 +18,8 @@ export interface UseProductsResult {
   updateProduct: (id: string, input: UpdateProductInput) => Promise<ProductRecord>
   repack: (input: RepackInput) => Promise<RepackResult>
   receive: (input: ReceiveStockInput) => Promise<ProductRecord>
+  // Reloads the list after a change made outside this hook (e.g. a write-off).
+  refresh: () => Promise<void>
 }
 
 export function useProducts(): UseProductsResult {
@@ -114,6 +116,8 @@ export function useProducts(): UseProductsResult {
     [query, reload]
   )
 
+  const refresh = useCallback(() => reload(query, { current: false }), [query, reload])
+
   return {
     products,
     loading,
@@ -123,6 +127,7 @@ export function useProducts(): UseProductsResult {
     createProduct,
     updateProduct,
     repack,
-    receive
+    receive,
+    refresh
   }
 }

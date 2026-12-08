@@ -14,6 +14,7 @@ import { InsufficientStockError } from './sale-repository'
 import { getStockHistory } from './stock-history-repository'
 import { getRepackLink, repackProduct, RepackValidationError } from './repack-repository'
 import { getExpiringStock, receiveStock } from './receiving-repository'
+import { getWriteOffOptions, writeOffStock } from './write-off-repository'
 import type { ProductRecord } from '../../../shared/product'
 import type { RepackInput } from '../../../shared/repack'
 
@@ -319,6 +320,53 @@ describe('repack repository', () => {
         row.remaining
       ])
     ).toEqual([['Cat Food A 10kg', 'R', 2]])
+  })
+
+  it('skips a bulk lot written off in full, giving the unit bags the next lot', () => {
+    const bulk = addProduct('1', 'Cat Food A 10kg', 0)
+    const unit = addProduct('2', 'Cat Food A 1kg', 0)
+    receiveBulk(bulk, 2, '2027-01-31', 'L1', 90000)
+    receiveBulk(bulk, 2, '2027-03-31', 'L2', 95000)
+    const [l1] = getWriteOffOptions(client.db, bulk.id).lots
+    writeOffStock(client.db, {
+      productId: bulk.id,
+      receiptId: l1.receiptId,
+      quantity: 2,
+      reason: 'DAMAGED',
+      note: null
+    })
+
+    repack(bulk, unit)
+
+    expect(getStockHistory(client.db, unit.id)[0].receipt).toMatchObject({
+      expiryDate: '2027-03-31',
+      lotNumber: 'L2',
+      unitCostCents: 9500
+    })
+  })
+
+  it('counts received stock after write-offs when telling whether stock is beyond the receipts', () => {
+    const bulk = addProduct('1', 'Cat Food A 10kg', 0)
+    const unit = addProduct('2', 'Cat Food A 1kg', 0)
+    receiveBulk(bulk, 5, '2027-01-31', 'L1', 90000)
+    const [l1] = getWriteOffOptions(client.db, bulk.id).lots
+    writeOffStock(client.db, {
+      productId: bulk.id,
+      receiptId: l1.receiptId,
+      quantity: 2,
+      reason: 'DAMAGED',
+      note: null
+    })
+    // 2 bags with no receipt behind them: 5 in stock, but only 3 of L1 still accounted for.
+    updateProduct(client.db, bulk.id, { stock: 5 })
+
+    repack(bulk, unit)
+
+    expect(getStockHistory(client.db, unit.id)[0].receipt).toMatchObject({
+      expiryDate: null,
+      lotNumber: null,
+      unitCostCents: null
+    })
   })
 
   it('rounds the cost per unit bag half up to a whole satang', () => {

@@ -3,7 +3,8 @@ import BarChart from './BarChart'
 import DonutChart from './DonutChart'
 import ExpiringSoonCard from './ExpiringSoonCard'
 import { Money } from '../../../../shared/money'
-import type { DashboardPeriod, PeriodStats } from '../../../../shared/dashboard'
+import { formatPieces } from '../../lib/formatPieces'
+import type { DashboardPeriod, DashboardStats, PeriodStats } from '../../../../shared/dashboard'
 
 interface StatCardProps {
   label: string
@@ -33,6 +34,41 @@ function StatCard({ label, value, current, previous }: StatCardProps): React.JSX
       <span className="stat-label">{label}</span>
       <span className="stat-value">{value}</span>
       <span className={`stat-growth ${growth.className}`}>{growth.text} vs previous period</span>
+    </div>
+  )
+}
+
+// No growth line: refunds are counted by the day they were given and have no previous-period figure.
+function RefundsCard({ refunds }: { refunds: DashboardStats['refunds'] }): React.JSX.Element {
+  return (
+    <div className="stat-card">
+      <span className="stat-label">Refunds</span>
+      <span className="stat-value">{Money.fromCents(refunds.refundCents).format()}</span>
+      <span className="stat-growth stat-growth-neutral">
+        {`${refunds.returnCount} ${refunds.returnCount === 1 ? 'return' : 'returns'}`}
+      </span>
+    </div>
+  )
+}
+
+// No growth line either: written off by the day it happened, current period only.
+function WriteOffsCard({
+  writeOffs
+}: {
+  writeOffs: DashboardStats['writeOffs']
+}): React.JSX.Element {
+  return (
+    <div className="stat-card">
+      <span className="stat-label">Write-offs</span>
+      <span className="stat-value">{formatPieces(writeOffs.quantity)}</span>
+      <span className="stat-growth stat-growth-neutral">
+        {Money.fromCents(writeOffs.valueCents).format()}
+      </span>
+      {writeOffs.unknownCostQuantity > 0 && (
+        <span className="stat-growth stat-growth-neutral">
+          {`+ ${formatPieces(writeOffs.unknownCostQuantity)} cost unknown`}
+        </span>
+      )}
     </div>
   )
 }
@@ -164,16 +200,21 @@ function DashboardPage(): React.JSX.Element {
         {renderPeriodRegion(
           'Loading stats…',
           () =>
-            stats &&
-            STAT_CARD_CONFIG.map((card) => (
-              <StatCard
-                key={card.key}
-                label={card.label}
-                value={card.format(stats.current[card.field])}
-                current={stats.current[card.field]}
-                previous={stats.previous[card.field]}
-              />
-            )),
+            stats && (
+              <>
+                {STAT_CARD_CONFIG.map((card) => (
+                  <StatCard
+                    key={card.key}
+                    label={card.label}
+                    value={card.format(stats.current[card.field])}
+                    current={stats.current[card.field]}
+                    previous={stats.previous[card.field]}
+                  />
+                ))}
+                <RefundsCard refunds={stats.refunds} />
+                <WriteOffsCard writeOffs={stats.writeOffs} />
+              </>
+            ),
           true
         )}
       </div>
@@ -249,7 +290,8 @@ function DashboardPage(): React.JSX.Element {
           )}
         </div>
 
-        <ExpiringSoonCard />
+        {/* Write-offs are part of the period stats, so a write-off there reloads the period. */}
+        <ExpiringSoonCard onWrittenOff={retryPeriod} />
       </div>
     </div>
   )

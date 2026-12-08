@@ -7,6 +7,7 @@ import CategoryManager from '../categories/CategoryManager'
 import StockHistoryModal from './StockHistoryModal'
 import RepackModal from './RepackModal'
 import ReceiveModal from './ReceiveModal'
+import WriteOffModal from './WriteOffModal'
 import { toUserMessage } from '../../lib/ipcError'
 import type {
   CreateProductInput,
@@ -38,7 +39,8 @@ function ProductsPage(): React.JSX.Element {
     createProduct,
     updateProduct,
     repack,
-    receive
+    receive,
+    refresh
   } = useProducts()
   const {
     categories,
@@ -61,6 +63,7 @@ function ProductsPage(): React.JSX.Element {
   } | null>(null)
   const [repackError, setRepackError] = useState<string | null>(null)
   const [receiveProduct, setReceiveProduct] = useState<ProductRecord | null>(null)
+  const [writeOffProduct, setWriteOffProduct] = useState<ProductRecord | null>(null)
 
   // If the category currently selected in the filter gets deleted (from the
   // Category Manager modal, which shares this same categories list), treat
@@ -111,6 +114,12 @@ function ProductsPage(): React.JSX.Element {
     } catch (err) {
       setRepackError(toUserMessage(err))
     }
+  }
+
+  // refresh() shows its own failure as the page error, so nothing is left to await.
+  function handleWrittenOff(): void {
+    setWriteOffProduct(null)
+    void refresh()
   }
 
   async function handleSubmit(input: CreateProductInput | UpdateProductInput): Promise<void> {
@@ -197,6 +206,7 @@ function ProductsPage(): React.JSX.Element {
             onShowHistory={setHistoryProduct}
             onRepack={handleRepackClick}
             onReceive={setReceiveProduct}
+            onWriteOff={setWriteOffProduct}
             categories={categories}
             query={query}
             categoryFilterActive={categoryFilterActive}
@@ -252,6 +262,15 @@ function ProductsPage(): React.JSX.Element {
           product={receiveProduct}
           onReceive={receive}
           onClose={() => setReceiveProduct(null)}
+        />
+      )}
+
+      {writeOffProduct && (
+        <WriteOffModal
+          key={writeOffProduct.id}
+          productId={writeOffProduct.id}
+          onWrittenOff={handleWrittenOff}
+          onCancel={() => setWriteOffProduct(null)}
         />
       )}
     </div>

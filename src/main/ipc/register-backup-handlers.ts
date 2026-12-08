@@ -1,9 +1,10 @@
-import { ipcMain, dialog } from 'electron'
+import { ipcMain, dialog, type Session } from 'electron'
 import type Database from 'better-sqlite3'
 import {
   getBackupFolder,
   getBackupStatus,
   assertUsableBackupFolder,
+  readBackupSettings,
   replaceLastOutcome,
   writeBackupSettings
 } from '../backup/backup-settings'
@@ -18,6 +19,10 @@ import {
 } from '../backup/backup-service'
 import type { BackupInfo, BackupOutcome, BackupStatus } from '../../shared/backup'
 
+// flushStorageData() starts the localStorage write but gives no signal when it is on disk; this
+// bounds how long the restore flag waits for it.
+const STORAGE_FLUSH_GRACE_MS = 10_000
+
 // Unlike the other register*Handlers functions this takes plain paths and callbacks instead of
 // reading them from the Electron app: the backup code moves and replaces files, so tests must be
 // able to point it at temp folders and never at the real dev.db / dev-product-images.
@@ -28,7 +33,8 @@ export interface BackupHandlerDeps {
   imagesDir: string
   settingsPath: string
   defaultFolder: string
-  relaunch: () => void
+  relaunch: (dataReplaced: boolean) => void
+  restoredOnLaunch: boolean
   timeoutMs?: number
 }
 
@@ -36,6 +42,7 @@ export function registerBackupHandlers(deps: BackupHandlerDeps): {
   backupOnQuit: () => Promise<void>
   backupOnStartup: (lastDataWrite: number | null, isAfterRestore: boolean) => Promise<void>
   isRestoring: () => boolean
+  settleRestoreOnQuit: () => void
 } {
   const { sqlite, closeDb, dbPath, imagesDir, settingsPath, defaultFolder, relaunch } = deps
   const timeoutMs = deps.timeoutMs ?? QUIT_BACKUP_TIMEOUT_MS
@@ -47,6 +54,10 @@ export function registerBackupHandlers(deps: BackupHandlerDeps): {
   let restoring = false
   // The startup backup, settling only when its copy has really stopped (after a timeout too).
   let startupBackup: Promise<void> | null = null
+  // The session of a page told of the restore, once it has finished loading, so a reload after that
+  // is not taken for a restore; a reload before it is, since that page may not have cleared its
+  // draft yet.
+  let settledSession: Session | null = null
 
   // Records the outcome as soon as it is known; `busy` stays set until the copy really stops, so
   // a restore or another backup can never run alongside a timed-out one. A copy that finishes
@@ -137,6 +148,60 @@ export function registerBackupHandlers(deps: BackupHandlerDeps): {
 
   ipcMain.handle('backup:list', (): Promise<BackupInfo[]> => listBackups(backupFolder()))
 
+  // The settings flag outlives a launch that died before any page asked; the argv marker covers a
+  // settings file that can't be read (it reads as defaults) when the relaunched page asks.
+  ipcMain.on('backup:restoredOnLaunch', (event) => {
+    const restored =
+      settledSession === null &&
+      (deps.restoredOnLaunch || readBackupSettings(settingsPath).restoredPending)
+    event.returnValue = restored
+    if (!restored) {
+      return
+    }
+    // The renderer removes its draft before the page finishes loading. The flag on disk is cleared
+    // only after that removal was flushed, so a power cut can't leave the draft without the flag.
+    const { sender } = event
+    sender.once('did-finish-load', () => {
+      settledSession = sender.session
+      if (flushSettledStorage()) {
+        setTimeout(clearRestoredPending, STORAGE_FLUSH_GRACE_MS)
+      }
+    })
+  })
+
+  function flushSettledStorage(): boolean {
+    try {
+      settledSession?.flushStorageData()
+      return true
+    } catch (err) {
+      // The flag stays set: the next launch clears the draft again, a recount at worst.
+      console.error('Could not save local storage after a restore', err)
+      return false
+    }
+  }
+
+  // A quit within the grace wait would leave the flag set, so the next launch would clear a draft
+  // counted in those seconds. Before the page has loaded the flag must stay.
+  function settleRestoreOnQuit(): void {
+    if (settledSession !== null && !restoring && flushSettledStorage()) {
+      clearRestoredPending()
+    }
+  }
+
+  function clearRestoredPending(): void {
+    // A restore started since has set the flag for its own swap; it must stay set while data moves.
+    // It is waited out: one that fails before the swap puts back a flag nothing else would clear.
+    if (restoring) {
+      setTimeout(clearRestoredPending, STORAGE_FLUSH_GRACE_MS)
+      return
+    }
+    try {
+      writeBackupSettings(settingsPath, { restoredPending: false })
+    } catch {
+      // The next launch reports the restore once more: a recount, never a wrong stock figure.
+    }
+  }
+
   ipcMain.handle('backup:restore', async (_event, name: unknown): Promise<void> => {
     if (typeof name !== 'string' || name.trim().length === 0) {
       throw new Error(`Invalid backup name: ${String(name)}`)
@@ -149,8 +214,17 @@ export function registerBackupHandlers(deps: BackupHandlerDeps): {
     if (busy === 'restore') {
       throw new Error('A restore is already running. Wait for it to finish.')
     }
+    // Rewritten unchanged before the safety backup, so a refusal can't prune an older backup.
+    try {
+      writeBackupSettings(settingsPath, {})
+    } catch (writeErr) {
+      throw settingsNotWritable(writeErr)
+    }
     busy = 'restore'
     restoring = true
+    // Put back after a failure that left the data as it was, so an earlier restore's flag survives.
+    const pendingBefore = readBackupSettings(settingsPath).restoredPending
+    let pendingWritten = false
     let safetyOutcome: BackupOutcome
     try {
       safetyOutcome = await restoreBackup({
@@ -159,11 +233,22 @@ export function registerBackupHandlers(deps: BackupHandlerDeps): {
         dbPath,
         imagesDir,
         sqlite,
-        closeDb
+        closeDb,
+        // On disk before any live file moves, so even a power cut mid-swap clears the draft.
+        beforeSwap: () => {
+          try {
+            writeBackupSettings(settingsPath, { restoredPending: true })
+          } catch (writeErr) {
+            throw settingsNotWritable(writeErr)
+          }
+          pendingWritten = true
+        }
       })
     } catch (err) {
       if (err instanceof RestoreSwapError) {
         // The database is already closed, so nothing else can work: record why and restart.
+        // Data that may not be fully rolled back counts as replaced.
+        const dataReplaced = !err.rolledBack
         try {
           writeBackupSettings(settingsPath, {
             lastOutcome: {
@@ -171,24 +256,43 @@ export function registerBackupHandlers(deps: BackupHandlerDeps): {
               success: false,
               path: null,
               error: err.message
-            }
+            },
+            restoredPending: dataReplaced || pendingBefore
           })
+        } catch (writeErr) {
+          // A flag left set only costs a recount on the next launch.
+          console.error('Could not record the failed restore', writeErr)
         } finally {
-          relaunch()
+          relaunch(dataReplaced)
         }
       } else {
         busy = null
         restoring = false
+        if (pendingWritten) {
+          try {
+            writeBackupSettings(settingsPath, { restoredPending: pendingBefore })
+          } catch (writeErr) {
+            console.error('Could not reset the restore flag after a failed restore', writeErr)
+          }
+        }
       }
       throw err
     }
     // The data is already replaced: a settings write error must not stop the restart.
     try {
-      writeBackupSettings(settingsPath, { lastOutcome: safetyOutcome })
+      writeBackupSettings(settingsPath, { lastOutcome: safetyOutcome, restoredPending: true })
     } finally {
-      relaunch()
+      relaunch(true)
     }
   })
 
-  return { backupOnQuit, backupOnStartup, isRestoring: () => restoring }
+  return { backupOnQuit, backupOnStartup, isRestoring: () => restoring, settleRestoreOnQuit }
+}
+
+function settingsNotWritable(writeErr: unknown): Error {
+  return new Error(
+    `The restore was not started because the backup settings file could not be read or written: ${
+      writeErr instanceof Error ? writeErr.message : String(writeErr)
+    }`
+  )
 }

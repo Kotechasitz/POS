@@ -43,3 +43,41 @@ export function blockReloadWhileRestoring(source: InputSource, isRestoring: () =
     }
   })
 }
+
+interface RelaunchableApp {
+  relaunch: (options: { args: string[] }) => void
+  releaseSingleInstanceLock: () => void
+  exit: (exitCode: number) => void
+}
+
+interface DomStorage {
+  flushStorageData: () => void
+}
+
+export const AFTER_RESTORE_ARG = '--after-restore'
+export const RESTORED_DATA_ARG = '--restored-data'
+
+// Drops this launch's own markers so a failed-swap restart never inherits "data replaced".
+export function restartArgs(currentArgs: string[], dataReplaced: boolean): string[] {
+  const kept = currentArgs.filter((arg) => arg !== AFTER_RESTORE_ARG && arg !== RESTORED_DATA_ARG)
+  return [...kept, AFTER_RESTORE_ARG, ...(dataReplaced ? [RESTORED_DATA_ARG] : [])]
+}
+
+// exit skips Chromium's shutdown, so localStorage writes made just before the restore are flushed
+// first; a failed flush must not stop the restart.
+export function relaunchAfterRestore(
+  app: RelaunchableApp,
+  storage: DomStorage,
+  args: string[]
+): void {
+  try {
+    storage.flushStorageData()
+  } catch (err) {
+    console.error('Could not save local storage before restarting', err)
+  }
+  app.relaunch({ args })
+  // relaunch already waits for this process to exit; releasing first means the new instance
+  // can never find the lock still held.
+  app.releaseSingleInstanceLock()
+  app.exit(0)
+}

@@ -11,6 +11,7 @@ import type {
   TopProduct
 } from '../shared/dashboard'
 import type { SaleListItem } from '../shared/salesHistory'
+import type { CreateReturnInput, SaleReturnRecord } from '../shared/returns'
 import type { StockHistoryEntry } from '../shared/stockHistory'
 import type { RepackInput, RepackLink, RepackResult } from '../shared/repack'
 import type {
@@ -19,6 +20,12 @@ import type {
   ReceiptDetailsInput,
   ReceiveStockInput
 } from '../shared/receiving'
+import type { WriteOffInput, WriteOffOptions, WriteOffRecord } from '../shared/writeOffs'
+import type {
+  FinishStockCountInput,
+  StockCountItemRecord,
+  StockCountSummary
+} from '../shared/stockCount'
 import type { BackupInfo, BackupStatus } from '../shared/backup'
 import type { MemberInput, MemberRecord } from '../shared/member'
 import type { HeldCartSummary, HoldCartInput, ResumeHeldCartResult } from '../shared/heldCart'
@@ -57,6 +64,21 @@ const api = {
     expiring: (windowDays: number, today?: string): Promise<ExpiringStockRow[]> =>
       ipcRenderer.invoke('receiving:expiring', windowDays, today)
   },
+  writeOffs: {
+    create: (input: WriteOffInput): Promise<WriteOffRecord> =>
+      ipcRenderer.invoke('writeOffs:create', input),
+    options: (productId: string): Promise<WriteOffOptions> =>
+      ipcRenderer.invoke('writeOffs:options', productId)
+  },
+  stockCount: {
+    finish: (input: FinishStockCountInput): Promise<StockCountSummary> =>
+      ipcRenderer.invoke('stockCount:finish', input),
+    list: (): Promise<StockCountSummary[]> => ipcRenderer.invoke('stockCount:list'),
+    items: (countId: string): Promise<StockCountItemRecord[]> =>
+      ipcRenderer.invoke('stockCount:items', countId),
+    currentStock: (productId: string): Promise<number> =>
+      ipcRenderer.invoke('stockCount:currentStock', productId)
+  },
   categories: {
     list: (): Promise<CategoryRecord[]> => ipcRenderer.invoke('categories:list'),
     create: (name: string): Promise<CategoryRecord> => ipcRenderer.invoke('categories:create', name),
@@ -92,6 +114,8 @@ const api = {
   },
   heldCarts: {
     list: (): Promise<HeldCartSummary[]> => ipcRenderer.invoke('heldCarts:list'),
+    heldQuantities: (): Promise<Record<string, number>> =>
+      ipcRenderer.invoke('heldCarts:heldQuantities'),
     hold: (input: HoldCartInput): Promise<HeldCartSummary> =>
       ipcRenderer.invoke('heldCarts:hold', input),
     resume: (id: string): Promise<ResumeHeldCartResult> =>
@@ -123,7 +147,9 @@ const api = {
     void: (saleId: string, reason: string): Promise<SaleRecord> =>
       ipcRenderer.invoke('salesHistory:void', saleId, reason),
     exportCsv: (sales: SaleListItem[]): Promise<{ canceled: boolean }> =>
-      ipcRenderer.invoke('salesHistory:exportCsv', sales)
+      ipcRenderer.invoke('salesHistory:exportCsv', sales),
+    returnItems: (input: CreateReturnInput): Promise<SaleReturnRecord> =>
+      ipcRenderer.invoke('salesHistory:return', input)
   },
   images: {
     pickProductImage: (): Promise<{ path: string; previewDataUrl: string } | null> =>
@@ -133,7 +159,8 @@ const api = {
     getStatus: (): Promise<BackupStatus> => ipcRenderer.invoke('backup:getStatus'),
     chooseFolder: (): Promise<BackupStatus | null> => ipcRenderer.invoke('backup:chooseFolder'),
     list: (): Promise<BackupInfo[]> => ipcRenderer.invoke('backup:list'),
-    restore: (name: string): Promise<void> => ipcRenderer.invoke('backup:restore', name)
+    restore: (name: string): Promise<void> => ipcRenderer.invoke('backup:restore', name),
+    restoredOnLaunch: ipcRenderer.sendSync('backup:restoredOnLaunch') === true
   },
   receipt: {
     getSettings: (): Promise<ReceiptSettingsWithLogo> => ipcRenderer.invoke('receipt:getSettings'),

@@ -173,3 +173,94 @@ export const saleVoids = sqliteTable('sale_voids', {
   reason: text('reason').notNull(),
   voidedAt: text('voided_at').notNull()
 })
+
+// One row per return; the original sale keeps status COMPLETED and its totals.
+export const saleReturns = sqliteTable(
+  'sale_returns',
+  {
+    id: text('id').primaryKey(),
+    saleId: text('sale_id')
+      .notNull()
+      .references(() => sales.id),
+    reason: text('reason').notNull(),
+    refundMethod: text('refund_method').notNull(),
+    refundCents: integer('refund_cents').notNull(),
+    createdAt: text('created_at').notNull()
+  },
+  (table) => ({
+    saleIdIdx: index('sale_returns_sale_id_idx').on(table.saleId),
+    createdAtIdx: index('sale_returns_created_at_idx').on(table.createdAt)
+  })
+)
+
+export const saleReturnItems = sqliteTable(
+  'sale_return_items',
+  {
+    id: text('id').primaryKey(),
+    returnId: text('return_id')
+      .notNull()
+      .references(() => saleReturns.id),
+    saleItemId: text('sale_item_id')
+      .notNull()
+      .references(() => saleItems.id),
+    quantity: integer('quantity').notNull(),
+    restocked: integer('restocked', { mode: 'boolean' }).notNull()
+  },
+  (table) => ({
+    saleItemIdIdx: index('sale_return_items_sale_item_id_idx').on(table.saleItemId)
+  })
+)
+
+// A write-off tied to a receipt takes its quantity off that receipt's share of stock.
+export const stockWriteOffs = sqliteTable(
+  'stock_write_offs',
+  {
+    id: text('id').primaryKey(),
+    productId: text('product_id')
+      .notNull()
+      .references(() => products.id),
+    stockTransactionId: text('stock_transaction_id')
+      .notNull()
+      .unique()
+      .references(() => stockTransactions.id),
+    receiptId: text('receipt_id').references(() => stockReceipts.id),
+    quantity: integer('quantity').notNull(),
+    reason: text('reason').notNull(),
+    note: text('note'),
+    createdAt: text('created_at').notNull()
+  },
+  (table) => ({
+    receiptIdIdx: index('stock_write_offs_receipt_id_idx').on(table.receiptId),
+    productIdIdx: index('stock_write_offs_product_id_idx').on(table.productId),
+    createdAtIdx: index('stock_write_offs_created_at_idx').on(table.createdAt)
+  })
+)
+
+export const stockCounts = sqliteTable('stock_counts', {
+  id: text('id').primaryKey(),
+  note: text('note'),
+  startedAt: text('started_at').notNull(),
+  createdAt: text('created_at').notNull()
+})
+
+// stock_transaction_id is null when the count matched the system.
+export const stockCountItems = sqliteTable(
+  'stock_count_items',
+  {
+    id: text('id').primaryKey(),
+    countId: text('count_id')
+      .notNull()
+      .references(() => stockCounts.id),
+    productId: text('product_id')
+      .notNull()
+      .references(() => products.id),
+    systemQuantity: integer('system_quantity').notNull(),
+    countedQuantity: integer('counted_quantity').notNull(),
+    stockTransactionId: text('stock_transaction_id')
+      .unique()
+      .references(() => stockTransactions.id)
+  },
+  (table) => ({
+    countIdIdx: index('stock_count_items_count_id_idx').on(table.countId)
+  })
+)

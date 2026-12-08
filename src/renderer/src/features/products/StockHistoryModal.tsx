@@ -6,6 +6,7 @@ import { Money } from '../../../../shared/money'
 import { formatDateTime } from '../../lib/formatDate'
 import { toUserMessage } from '../../lib/ipcError'
 import ReceiptDetailsFields from './ReceiptDetailsFields'
+import { WRITE_OFF_REASON_LABELS } from './writeOffReasons'
 import {
   parseReceiptDetails,
   toReceiptDetailsText,
@@ -23,7 +24,10 @@ const TYPE_LABELS: Record<StockTransactionType, string> = {
   INITIAL: 'Initial stock',
   ADJUST: 'Adjustment',
   REPACK: 'Repack',
-  RECEIVE: 'Received'
+  RECEIVE: 'Received',
+  RETURN: 'Returned',
+  COUNT: 'Stock count',
+  WRITE_OFF: 'Written off'
 }
 
 type HistoryResult =
@@ -42,6 +46,18 @@ function formatReceipt(receipt: ReceiptDetails): string {
   const unitCost =
     receipt.unitCostCents === null ? '—' : Money.fromCents(receipt.unitCostCents).format()
   return `Expiry date: ${receipt.expiryDate ?? '—'} · Lot number: ${receipt.lotNumber ?? '—'} · Unit cost: ${unitCost}`
+}
+
+// Lot and expiry are blank when the write-off wasn't tied to a lot.
+function formatWriteOff(writeOff: NonNullable<StockHistoryEntry['writeOff']>): string {
+  return [
+    `Reason: ${WRITE_OFF_REASON_LABELS[writeOff.reason]}`,
+    writeOff.note && `Note: ${writeOff.note}`,
+    writeOff.lotNumber && `Lot number: ${writeOff.lotNumber}`,
+    writeOff.expiryDate && `Expiry date: ${writeOff.expiryDate}`
+  ]
+    .filter(Boolean)
+    .join(' · ')
 }
 
 function StockHistoryModal({ product, onClose }: StockHistoryModalProps): React.JSX.Element {
@@ -168,7 +184,22 @@ function StockHistoryModal({ product, onClose }: StockHistoryModalProps): React.
                     <td className="cell-stock">{formatChange(entry.quantity)}</td>
                     <td>{entry.billNumber !== null ? `#${entry.billNumber}` : '—'}</td>
                   </tr>
-                  {/* Received, Initial stock and the kg-bag side of a Repack carry details. */}
+                  {/* Written off and Stock count rows carry their own details and can't be edited. */}
+                  {entry.writeOff && (
+                    <tr>
+                      <td colSpan={4} className="sale-detail-meta">
+                        {formatWriteOff(entry.writeOff)}
+                      </td>
+                    </tr>
+                  )}
+                  {entry.count && (
+                    <tr>
+                      <td colSpan={4} className="sale-detail-meta">
+                        {`Counted ${entry.count.countedQuantity} · system ${entry.count.systemQuantity}`}
+                      </td>
+                    </tr>
+                  )}
+                  {/* Received, Returned, Initial stock and the kg-bag side of a Repack carry details. */}
                   {receipt && (
                     <tr>
                       <td colSpan={4}>

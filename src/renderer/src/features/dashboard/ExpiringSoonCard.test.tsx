@@ -55,22 +55,23 @@ describe('ExpiringSoonCard', () => {
       }),
       row({ receiptId: 'r4', productName: 'Bird Seed', expiryDate: '2026-12-08', daysLeft: 1 })
     ])
-    render(<ExpiringSoonCard />)
+    render(<ExpiringSoonCard onWrittenOff={vi.fn()} />)
 
     await screen.findByRole('cell', { name: 'Cat Food A 10kg' })
     const rows = screen.getAllByRole('row').slice(1)
     expect(rows.map(cellsOf)).toEqual([
-      ['Cat Food A 10kg', 'L-1', '2026-12-01', '2', 'Expired'],
-      ['Dog Treats', '—', '2026-12-07', '1', 'Today'],
-      ['Cat Litter', 'B7', '2026-12-12', '10', 'in 5 days'],
-      ['Bird Seed', '—', '2026-12-08', '1', 'in 1 day']
+      ['Cat Food A 10kg', 'L-1', '2026-12-01', '2', 'Expired', 'Write off'],
+      ['Dog Treats', '—', '2026-12-07', '1', 'Today', 'Write off'],
+      ['Cat Litter', 'B7', '2026-12-12', '10', 'in 5 days', 'Write off'],
+      ['Bird Seed', '—', '2026-12-08', '1', 'in 1 day', 'Write off']
     ])
     expect(screen.getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
       'Product',
       'Lot',
       'Expires',
       'Remaining',
-      'Status'
+      'Status',
+      ''
     ])
     expect(screen.getByRole('cell', { name: 'Expired' })).toHaveClass('expiry-status-expired')
     expect(screen.getByRole('cell', { name: 'in 5 days' })).not.toHaveClass('expiry-status-expired')
@@ -78,7 +79,7 @@ describe('ExpiringSoonCard', () => {
   })
 
   it('loads the default 30-day window on mount', async () => {
-    render(<ExpiringSoonCard />)
+    render(<ExpiringSoonCard onWrittenOff={vi.fn()} />)
 
     expect(screen.getByText('Loading…')).toBeInTheDocument()
     expect(await screen.findByText('Nothing expiring in the next 30 days.')).toBeInTheDocument()
@@ -90,7 +91,7 @@ describe('ExpiringSoonCard', () => {
 
   it('reloads with a new window and remembers it on this machine', async () => {
     const user = userEvent.setup()
-    render(<ExpiringSoonCard />)
+    render(<ExpiringSoonCard onWrittenOff={vi.fn()} />)
     await screen.findByText('Nothing expiring in the next 30 days.')
 
     await user.selectOptions(screen.getByLabelText('Show next'), '7')
@@ -103,7 +104,7 @@ describe('ExpiringSoonCard', () => {
 
   it('starts from the remembered window', async () => {
     localStorage.setItem('pos.expiryWindowDays', '14')
-    render(<ExpiringSoonCard />)
+    render(<ExpiringSoonCard onWrittenOff={vi.fn()} />)
 
     expect(await screen.findByText('Nothing expiring in the next 14 days.')).toBeInTheDocument()
     expect(screen.getByLabelText('Show next')).toHaveValue('14')
@@ -114,7 +115,7 @@ describe('ExpiringSoonCard', () => {
     'falls back to 30 days when the remembered value is "%s"',
     async (stored) => {
       localStorage.setItem('pos.expiryWindowDays', stored)
-      render(<ExpiringSoonCard />)
+      render(<ExpiringSoonCard onWrittenOff={vi.fn()} />)
 
       expect(await screen.findByText('Nothing expiring in the next 30 days.')).toBeInTheDocument()
       expect(expiring).toHaveBeenCalledWith(30)
@@ -131,7 +132,7 @@ describe('ExpiringSoonCard', () => {
           })
         : Promise.resolve([])
     )
-    render(<ExpiringSoonCard />)
+    render(<ExpiringSoonCard onWrittenOff={vi.fn()} />)
 
     await user.selectOptions(screen.getByLabelText('Show next'), '7')
     await screen.findByText('Nothing expiring in the next 7 days.')
@@ -142,11 +143,117 @@ describe('ExpiringSoonCard', () => {
     expect(screen.getByText('Nothing expiring in the next 7 days.')).toBeInTheDocument()
   })
 
+  describe('Write off', () => {
+    const catFoodRow = row({
+      receiptId: 'r1',
+      productId: 'p-cat',
+      productName: 'Cat Food A 1kg',
+      lotNumber: 'L-2311',
+      expiryDate: '2026-12-01',
+      remaining: 4,
+      daysLeft: -7
+    })
+    let create: ReturnType<typeof vi.fn>
+
+    beforeEach(() => {
+      create = vi.fn().mockResolvedValue({})
+      window.api = {
+        receiving: { expiring },
+        writeOffs: {
+          options: vi.fn().mockResolvedValue({
+            productName: 'Cat Food A 1kg',
+            stock: 12,
+            lots: [
+              {
+                receiptId: 'r1',
+                lotNumber: 'L-2311',
+                expiryDate: '2026-12-01',
+                receivedAt: '2026-11-20T03:00:00.000Z',
+                remaining: 4,
+                unitCostCents: 8000
+              }
+            ]
+          }),
+          create
+        }
+      } as unknown as Window['api']
+    })
+
+    it("opens on the row's lot, writes it off, then reloads the card and tells the page", async () => {
+      const user = userEvent.setup()
+      const onWrittenOff = vi.fn()
+      expiring.mockResolvedValueOnce([
+        catFoodRow,
+        row({ receiptId: 'r9', productName: 'Bird Seed' })
+      ])
+      expiring.mockResolvedValue([row({ receiptId: 'r9', productName: 'Bird Seed' })])
+      render(<ExpiringSoonCard onWrittenOff={onWrittenOff} />)
+
+      await user.click(
+        await screen.findByRole('button', {
+          name: 'Write off Cat Food A 1kg, lot L-2311, expires 2026-12-01'
+        })
+      )
+      const dialog = await screen.findByRole('dialog', {
+        name: 'Write off — Cat Food A 1kg (in stock 12)'
+      })
+      expect(within(dialog).getByLabelText('Lot')).toHaveValue('r1')
+      expect(within(dialog).getByLabelText('Quantity')).toHaveValue(4)
+      await user.click(within(dialog).getByRole('button', { name: 'Write off' }))
+
+      expect(create).toHaveBeenCalledWith({
+        productId: 'p-cat',
+        receiptId: 'r1',
+        quantity: 4,
+        reason: 'EXPIRED',
+        note: null
+      })
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      await waitFor(() =>
+        expect(screen.queryByRole('cell', { name: 'Cat Food A 1kg' })).not.toBeInTheDocument()
+      )
+      expect(screen.getByRole('cell', { name: 'Bird Seed' })).toBeInTheDocument()
+      expect(expiring).toHaveBeenCalledTimes(2)
+      expect(expiring).toHaveBeenLastCalledWith(30)
+      expect(onWrittenOff).toHaveBeenCalledTimes(1)
+    })
+
+    it('closes on Cancel without reloading', async () => {
+      const user = userEvent.setup()
+      const onWrittenOff = vi.fn()
+      expiring.mockResolvedValue([catFoodRow])
+      render(<ExpiringSoonCard onWrittenOff={onWrittenOff} />)
+
+      await user.click(
+        await screen.findByRole('button', {
+          name: 'Write off Cat Food A 1kg, lot L-2311, expires 2026-12-01'
+        })
+      )
+      await screen.findByRole('dialog')
+      await user.click(screen.getByRole('button', { name: 'Cancel' }))
+
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(expiring).toHaveBeenCalledTimes(1)
+      expect(onWrittenOff).not.toHaveBeenCalled()
+    })
+
+    it('names the button for a row with no lot number', async () => {
+      expiring.mockResolvedValue([row({ productName: 'Dog Treats', expiryDate: '2026-12-07' })])
+      render(<ExpiringSoonCard onWrittenOff={vi.fn()} />)
+
+      expect(
+        await screen.findByRole('button', {
+          name: 'Write off Dog Treats, no lot, expires 2026-12-07'
+        })
+      ).toBeInTheDocument()
+    })
+  })
+
   it('shows the error from the main process inside the card', async () => {
     expiring.mockRejectedValue(
       new Error("Error invoking remote method 'receiving:expiring': Error: Database is locked")
     )
-    render(<ExpiringSoonCard />)
+    render(<ExpiringSoonCard onWrittenOff={vi.fn()} />)
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/^Database is locked$/)
     expect(screen.getByRole('heading', { name: 'Expiring soon' })).toBeInTheDocument()

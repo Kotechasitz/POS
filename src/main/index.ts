@@ -1,4 +1,14 @@
-import { app, shell, BrowserWindow, ipcMain, dialog, protocol, net, screen } from 'electron'
+import {
+  app,
+  shell,
+  BrowserWindow,
+  ipcMain,
+  dialog,
+  protocol,
+  net,
+  screen,
+  session
+} from 'electron'
 import { join } from 'path'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -25,10 +35,20 @@ import { registerImageHandlers } from './ipc/register-image-handlers'
 import { registerBackupHandlers } from './ipc/register-backup-handlers'
 import { registerReceiptHandlers } from './ipc/register-receipt-handlers'
 import { registerReceivingHandlers } from './ipc/register-receiving-handlers'
+import { registerWriteOffHandlers } from './ipc/register-write-off-handlers'
+import { registerStockCountHandlers } from './ipc/register-stock-count-handlers'
 import { createElectronReceiptPrinting } from './printing/electron-receipt-printing'
 import { installQuitBackup } from './backup/quit-backup'
-import { readLastDataWrite } from './backup/backup-service'
-import { blockCloseWhileRestoring, blockReloadWhileRestoring } from './backup/restore-guard'
+import { readLastDataWrite, recoverInterruptedRestore } from './backup/backup-service'
+import { removeLeftoverSettingsTempFiles } from './backup/backup-settings'
+import {
+  blockCloseWhileRestoring,
+  blockReloadWhileRestoring,
+  relaunchAfterRestore,
+  restartArgs,
+  AFTER_RESTORE_ARG,
+  RESTORED_DATA_ARG
+} from './backup/restore-guard'
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app-image', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
@@ -37,8 +57,7 @@ protocol.registerSchemesAsPrivileged([
 let dbClient: DbClient
 let backupOnQuit: () => Promise<void> = async () => undefined
 let isRestoring: () => boolean = () => false
-
-const AFTER_RESTORE_ARG = '--after-restore'
+let settleRestoreOnQuit: () => void = () => undefined
 
 // A second copy would open the same database and write the same backup folder: it hands over to
 // the running window and quits.
@@ -132,8 +151,11 @@ app.whenReady().then(async () => {
     optimizer.watchWindowShortcuts(window)
   })
 
-  const lastDataWrite = await readLastDataWrite(getDbPath())
+  removeLeftoverSettingsTempFiles(getBackupSettingsPath())
+  let lastDataWrite: number | null
   try {
+    recoverInterruptedRestore(getDbPath(), getProductImagesPath())
+    lastDataWrite = await readLastDataWrite(getDbPath())
     dbClient = createDbClient(getDbPath(), getMigrationsPath())
   } catch (err) {
     dialog.showErrorBox(
@@ -159,6 +181,8 @@ app.whenReady().then(async () => {
   registerImageHandlers()
   registerReceiptHandlers(dbClient.db, createElectronReceiptPrinting())
   registerReceivingHandlers(dbClient.db)
+  registerWriteOffHandlers(dbClient.db)
+  registerStockCountHandlers(dbClient.db)
   const backupHandlers = registerBackupHandlers({
     sqlite: dbClient.sqlite,
     closeDb: () => dbClient.sqlite.close(),
@@ -166,16 +190,17 @@ app.whenReady().then(async () => {
     imagesDir: getProductImagesPath(),
     settingsPath: getBackupSettingsPath(),
     defaultFolder: getDefaultBackupFolder(),
-    relaunch: () => {
-      app.relaunch({ args: [...process.argv.slice(1), AFTER_RESTORE_ARG] })
-      // relaunch already waits for this process to exit; releasing first means the new instance
-      // can never find the lock still held.
-      app.releaseSingleInstanceLock()
-      app.exit(0)
-    }
+    relaunch: (dataReplaced) =>
+      relaunchAfterRestore(
+        app,
+        session.defaultSession,
+        restartArgs(process.argv.slice(1), dataReplaced)
+      ),
+    restoredOnLaunch: process.argv.includes(RESTORED_DATA_ARG)
   })
   backupOnQuit = backupHandlers.backupOnQuit
   isRestoring = backupHandlers.isRestoring
+  settleRestoreOnQuit = backupHandlers.settleRestoreOnQuit
 
   createWindow()
   void backupHandlers.backupOnStartup(lastDataWrite, process.argv.includes(AFTER_RESTORE_ARG))
@@ -196,6 +221,7 @@ installQuitBackup(
 )
 
 app.on('will-quit', () => {
+  settleRestoreOnQuit()
   dbClient?.sqlite.close()
 })
 

@@ -13,6 +13,7 @@ import {
   type ResumedCartItem
 } from '../../../shared/heldCart'
 import { Money } from '../../../shared/money'
+import { isObject } from '../../../shared/validation'
 import { ProductNotFoundError } from './product-repository'
 import { MemberNotFoundError } from './member-repository'
 
@@ -33,10 +34,6 @@ export class HeldCartNotFoundError extends Error {
     super('This held cart no longer exists')
     this.name = 'HeldCartNotFoundError'
   }
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
 }
 
 // The input comes straight from the renderer, so every field is checked before it is used.
@@ -216,6 +213,33 @@ export function resumeHeldCart(db: BetterSQLite3Database, id: string): ResumeHel
       changes
     }
   })
+}
+
+// productId → units held across every cart. A cart or line that can't be read is skipped, not thrown.
+export function getHeldQuantities(db: BetterSQLite3Database): Record<string, number> {
+  const held: Record<string, number> = {}
+  for (const { itemsJson } of db.select({ itemsJson: heldCarts.itemsJson }).from(heldCarts).all()) {
+    let lines: unknown
+    try {
+      lines = JSON.parse(itemsJson)
+    } catch {
+      continue
+    }
+    if (!Array.isArray(lines)) {
+      continue
+    }
+    for (const line of lines as unknown[]) {
+      if (
+        isObject(line) &&
+        typeof line.productId === 'string' &&
+        Number.isSafeInteger(line.quantity) &&
+        (line.quantity as number) > 0
+      ) {
+        held[line.productId] = (held[line.productId] ?? 0) + (line.quantity as number)
+      }
+    }
+  }
+  return held
 }
 
 export function discardHeldCart(db: BetterSQLite3Database, id: string): void {

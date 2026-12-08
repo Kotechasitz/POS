@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import BackupPage from './BackupPage'
 import { formatDateTime } from '../../lib/formatDate'
 import type { BackupInfo, BackupStatus } from '../../../../shared/backup'
+import { loadDraft, saveDraft, type StockCountDraft } from '../stock-count/stockCountDraft'
 
 const DEFAULT_NOTE = /Default folder on this computer/
 
@@ -317,6 +318,50 @@ describe('BackupPage', () => {
 
       expect(screen.getByRole('dialog')).toBeInTheDocument()
       expect(screen.getByRole('status')).toHaveTextContent('Restoring… the app will restart')
+    })
+
+    // A failed swap rolls back and relaunches before any error gets here, so the draft is left
+    // to startup (clearDraftIfRestored), which knows whether the data was actually replaced.
+    describe('Stock Count draft', () => {
+      const draft: StockCountDraft = {
+        startedAt: '2026-12-07T07:05:00.000Z',
+        note: 'Cat food shelf',
+        rows: { 'p-1': { systemQuantity: 12, countedQuantity: 10 } }
+      }
+
+      beforeEach(() => {
+        localStorage.clear()
+        saveDraft(draft)
+      })
+
+      it('is left as it is while the restore runs', async () => {
+        let draftWhenRestoring: StockCountDraft | null | undefined
+        vi.mocked(api().restore).mockImplementation(() => {
+          draftWhenRestoring = loadDraft()
+          return new Promise<void>(() => {})
+        })
+        const user = await openRestore()
+
+        await user.click(
+          within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore' })
+        )
+
+        expect(api().restore).toHaveBeenCalledTimes(1)
+        expect(draftWhenRestoring).toEqual(draft)
+        expect(loadDraft()).toEqual(draft)
+      })
+
+      it('is left as it is when the restore fails', async () => {
+        vi.mocked(api().restore).mockRejectedValue(new Error('Backup file is corrupt'))
+        const user = await openRestore()
+
+        await user.click(
+          within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore' })
+        )
+
+        await within(screen.getByRole('dialog')).findByRole('alert')
+        expect(loadDraft()).toEqual(draft)
+      })
     })
 
     it('shows a restore error in the modal and re-enables it', async () => {

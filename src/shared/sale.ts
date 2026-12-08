@@ -1,3 +1,5 @@
+import type { SaleReturnRecord } from './returns'
+
 export interface SaleLineInput {
   productId: string
   productName: string
@@ -51,4 +53,6 @@ export interface SaleRecord {
   memberPhone?: string | null
   voidReason?: string
   voidedAt?: string
+  // Detail only (getSaleWithItems): oldest first, [] when nothing was returned.
+  returns?: SaleReturnRecord[]
 }

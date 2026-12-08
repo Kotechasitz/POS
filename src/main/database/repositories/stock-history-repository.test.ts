@@ -16,6 +16,9 @@ import { listSales, voidSale } from './sales-history-repository'
 import { getStockHistory } from './stock-history-repository'
 import { receiveStock } from './receiving-repository'
 import { repackProduct } from './repack-repository'
+import { createReturn } from './return-repository'
+import { writeOffStock } from './write-off-repository'
+import { finishStockCount } from './stock-count-repository'
 import type { ProductRecord } from '../../../shared/product'
 import type { SaleRecord } from '../../../shared/sale'
 
@@ -222,6 +225,91 @@ describe('getStockHistory', () => {
         }
       ]
     ])
+  })
+
+  it('gives a RETURN row the bill number of the original sale and its empty RETURN receipt', () => {
+    const product = createProduct(client.db, { barcode: '1', name: 'A', priceCents: 100, stock: 10 })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2030-01-01T00:00:00.000Z'))
+    sell(product, 1)
+    const sale = sell(product, 3)
+    vi.setSystemTime(new Date('2030-01-02T00:00:00.000Z'))
+    createReturn(client.db, {
+      saleId: sale.id,
+      reason: 'Wrong flavour',
+      refundMethod: 'CASH',
+      lines: [{ saleItemId: sale.items[0].id, quantity: 2, restock: true }]
+    })
+
+    const [row] = getStockHistory(client.db, product.id)
+
+    expect(row).toMatchObject({ type: 'RETURN', quantity: 2, referenceId: sale.id, billNumber: 2 })
+    expect(row.receipt).toEqual({
+      id: expect.any(String),
+      source: 'RETURN',
+      quantity: 2,
+      receivedAt: '2030-01-02T00:00:00.000Z',
+      expiryDate: null,
+      lotNumber: null,
+      unitCostCents: null
+    })
+    expect(ledgerSum(product.id)).toBe(getProductById(client.db, product.id)?.stock)
+  })
+
+  it('gives WRITE_OFF rows their reason, note and lot, COUNT rows their figures, and others neither', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2030-01-01T00:00:00.000Z'))
+    const product = createProduct(client.db, { barcode: '1', name: 'A', priceCents: 100, stock: 0 })
+    receiveStock(client.db, {
+      productId: product.id,
+      quantity: 10,
+      expiryDate: '2030-02-01',
+      lotNumber: 'L1',
+      unitCostCents: null
+    })
+    const [{ receipt }] = getStockHistory(client.db, product.id)
+    vi.setSystemTime(new Date('2030-01-02T00:00:00.000Z'))
+    writeOffStock(client.db, {
+      productId: product.id,
+      receiptId: receipt!.id,
+      quantity: 2,
+      reason: 'EXPIRED',
+      note: 'Past date'
+    })
+    vi.setSystemTime(new Date('2030-01-03T00:00:00.000Z'))
+    writeOffStock(client.db, {
+      productId: product.id,
+      receiptId: null,
+      quantity: 1,
+      reason: 'DAMAGED',
+      note: null
+    })
+    vi.setSystemTime(new Date('2030-01-04T00:00:00.000Z'))
+    finishStockCount(client.db, {
+      startedAt: '2030-01-04T00:00:00.000Z',
+      note: null,
+      items: [{ productId: product.id, systemQuantity: 7, countedQuantity: 6 }]
+    })
+
+    expect(
+      getStockHistory(client.db, product.id).map((row) => [
+        row.type,
+        row.quantity,
+        row.writeOff,
+        row.count
+      ])
+    ).toEqual([
+      ['COUNT', -1, null, { systemQuantity: 7, countedQuantity: 6 }],
+      ['WRITE_OFF', -1, { reason: 'DAMAGED', note: null, lotNumber: null, expiryDate: null }, null],
+      [
+        'WRITE_OFF',
+        -2,
+        { reason: 'EXPIRED', note: 'Past date', lotNumber: 'L1', expiryDate: '2030-02-01' },
+        null
+      ],
+      ['RECEIVE', 10, null, null]
+    ])
+    expect(getStockHistory(client.db, product.id)[1].receipt).toBeNull()
   })
 
   it('numbers sales that share a createdAt the way Sales History does', () => {

@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { desc, eq, sql } from 'drizzle-orm'
+import { desc, eq, isNotNull, sql, type SQL } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
-import { products, stockReceipts } from '../schema'
+import type { SubqueryWithSelection } from 'drizzle-orm/sqlite-core'
+import { products, stockReceipts, stockWriteOffs } from '../schema'
 import type { ProductRecord } from '../../../shared/product'
 import {
   EXPIRY_WINDOWS,
@@ -117,36 +118,63 @@ export function recordReceipt(
     .run()
 }
 
+// Units written off tied to each receipt, for joining onto stock_receipts without multiplying its rows.
+type WrittenOffPerReceipt = SubqueryWithSelection<
+  { receiptId: typeof stockWriteOffs.receiptId; quantity: SQL.Aliased<number> },
+  'written_off_per_receipt'
+>
+
+function writtenOffPerReceipt(db: Pick<BetterSQLite3Database, 'select'>): WrittenOffPerReceipt {
+  return db
+    .select({
+      receiptId: stockWriteOffs.receiptId,
+      quantity: sql<number>`SUM(${stockWriteOffs.quantity})`.as('written_off_quantity')
+    })
+    .from(stockWriteOffs)
+    .where(isNotNull(stockWriteOffs.receiptId))
+    .groupBy(stockWriteOffs.receiptId)
+    .as('written_off_per_receipt')
+}
+
+// What a receipt still accounts for: its quantity less what was written off tied to it.
+function quantityAfterWriteOffs(written: WrittenOffPerReceipt): SQL<number> {
+  return sql<number>`${stockReceipts.quantity} - COALESCE(${written.quantity}, 0)`
+}
+
 // Assumes older stock left first: current stock is handed to the newest receipts first.
-function allocateStock(
-  newestFirst: ReceiptRow[],
+function allocateStock<T extends { quantity: number }>(
+  newestFirst: T[],
   stock: number
-): { receipt: ReceiptRow; remaining: number }[] {
+): (T & { remaining: number })[] {
   let left = Math.max(stock, 0)
-  return newestFirst.map((receipt) => {
-    const remaining = Math.min(receipt.quantity, left)
+  return newestFirst.map((row) => {
+    const remaining = Math.min(row.quantity, left)
     left -= remaining
-    return { receipt, remaining }
+    return { ...row, remaining }
   })
 }
 
+// `quantity` is the receipt's quantity less what was written off tied to it.
 export function remainingByReceipt(
   tx: Pick<BetterSQLite3Database, 'select'>,
   productId: string
-): { receipt: ReceiptDetails; remaining: number }[] {
+): { receipt: ReceiptDetails; quantity: number; remaining: number }[] {
   const product = tx
     .select({ stock: products.stock })
     .from(products)
     .where(eq(products.id, productId))
     .get()
+  const written = writtenOffPerReceipt(tx)
   const rows = tx
-    .select()
+    .select({ receipt: stockReceipts, quantity: quantityAfterWriteOffs(written) })
     .from(stockReceipts)
+    .leftJoin(written, eq(written.receiptId, stockReceipts.id))
     .where(eq(stockReceipts.productId, productId))
     .orderBy(...NEWEST_FIRST)
     .all()
-  return allocateStock(rows, product?.stock ?? 0).map(({ receipt, remaining }) => ({
+  return allocateStock(rows, product?.stock ?? 0).map(({ receipt, quantity, remaining }) => ({
     receipt: toReceiptDetails(receipt),
+    quantity,
     remaining
   }))
 }
@@ -227,10 +255,17 @@ export function getExpiringStock(
   }
 
   // Every receipt takes its share of stock, with or without an expiry date, so all are read.
+  const written = writtenOffPerReceipt(db)
   const rows = db
-    .select({ receipt: stockReceipts, productName: products.name, stock: products.stock })
+    .select({
+      receipt: stockReceipts,
+      quantity: quantityAfterWriteOffs(written),
+      productName: products.name,
+      stock: products.stock
+    })
     .from(stockReceipts)
     .innerJoin(products, eq(products.id, stockReceipts.productId))
+    .leftJoin(written, eq(written.receiptId, stockReceipts.id))
     .where(eq(products.isActive, true))
     .orderBy(...NEWEST_FIRST)
     .all()
@@ -247,11 +282,7 @@ export function getExpiringStock(
   const expiring: ExpiringStockRow[] = []
   for (const group of byProduct.values()) {
     const { productName, stock } = group[0]
-    const allocated = allocateStock(
-      group.map((row) => row.receipt),
-      stock
-    )
-    for (const { receipt, remaining } of allocated) {
+    for (const { receipt, remaining } of allocateStock(group, stock)) {
       const expiryNumber = dayNumber(receipt.expiryDate)
       if (receipt.expiryDate === null || expiryNumber === null || remaining === 0) {
         continue

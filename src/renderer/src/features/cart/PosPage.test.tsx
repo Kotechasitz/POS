@@ -68,6 +68,7 @@ function fakeHeldCarts(
   let nextId = initial.length
   return {
     list: vi.fn(async () => carts.map((cart) => cart.summary)),
+    heldQuantities: vi.fn(async () => ({})),
     hold: vi.fn(async (input: HoldCartInput) => {
       nextId += 1
       const cart = fakeHeldCart(

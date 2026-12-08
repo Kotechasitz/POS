@@ -1,4 +1,4 @@
-export type ReceiptSource = 'RECEIVE' | 'INITIAL' | 'REPACK'
+export type ReceiptSource = 'RECEIVE' | 'INITIAL' | 'REPACK' | 'RETURN'
 
 export interface ReceiptDetailsInput {
   expiryDate: string | null

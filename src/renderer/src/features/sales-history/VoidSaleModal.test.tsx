@@ -15,7 +15,9 @@ const sale: SaleListItem = {
   createdAt: '2026-09-06T10:00:00.000Z',
   itemCount: 2,
   status: 'COMPLETED',
-  paymentMethod: 'CASH'
+  paymentMethod: 'CASH',
+  returnState: 'NONE',
+  refundedCents: 0
 }
 
 describe('VoidSaleModal', () => {

@@ -12,11 +12,15 @@ import type { ProductRecord } from '../../../../shared/product'
 
 const todayStats: DashboardStats = {
   current: { salesCents: 4000, orderCount: 2, unitsSold: 5, avgOrderValueCents: 2000 },
-  previous: { salesCents: 2000, orderCount: 1, unitsSold: 2, avgOrderValueCents: 2000 }
+  previous: { salesCents: 2000, orderCount: 1, unitsSold: 2, avgOrderValueCents: 2000 },
+  refunds: { refundCents: 1234, returnCount: 2 },
+  writeOffs: { quantity: 0, valueCents: 0, unknownCostQuantity: 0 }
 }
 const sevenDayStats: DashboardStats = {
   current: { salesCents: 9000, orderCount: 5, unitsSold: 12, avgOrderValueCents: 1800 },
-  previous: { salesCents: 8000, orderCount: 4, unitsSold: 10, avgOrderValueCents: 2000 }
+  previous: { salesCents: 8000, orderCount: 4, unitsSold: 10, avgOrderValueCents: 2000 },
+  refunds: { refundCents: 550, returnCount: 1 },
+  writeOffs: { quantity: 0, valueCents: 0, unknownCostQuantity: 0 }
 }
 const hourlyChart: ChartBucket[] = [{ label: '9 AM', totalCents: 4000 }]
 const sevenDayChart: ChartBucket[] = [{ label: 'Mon', totalCents: 9000 }]
@@ -40,6 +44,10 @@ const lowStock: ProductRecord[] = [
     updatedAt: ''
   }
 ]
+
+function refundCardOf(): HTMLElement {
+  return screen.getByText('Refunds').closest('.stat-card') as HTMLElement
+}
 
 function panel(heading: string): HTMLElement {
   return screen.getByRole('heading', { name: heading }).closest('.dashboard-panel') as HTMLElement
@@ -112,10 +120,151 @@ describe('DashboardPage', () => {
     expect(within(unitsCard).getByText('5')).toBeInTheDocument()
   })
 
+  it('shows a Refunds card with the amount and the number of returns, without a growth line', async () => {
+    render(<DashboardPage />)
+    const refundsCard = (await screen.findByText('Refunds')).closest('.stat-card') as HTMLElement
+
+    expect(within(refundsCard).getByText('฿12.34')).toBeInTheDocument()
+    expect(within(refundsCard).getByText('2 returns')).toBeInTheDocument()
+    expect(within(refundsCard).queryByText(/vs previous period/)).not.toBeInTheDocument()
+
+    await userEvent.selectOptions(screen.getByLabelText('Period'), '7days')
+
+    await waitFor(() => expect(within(refundCardOf()).getByText('฿5.50')).toBeInTheDocument())
+    expect(within(refundCardOf()).getByText('1 return')).toBeInTheDocument()
+  })
+
+  it('shows the Refunds card as ฿0.00 and 0 returns when nothing was returned', async () => {
+    ;(window.api.dashboard.stats as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ...todayStats,
+      refunds: { refundCents: 0, returnCount: 0 }
+    })
+    render(<DashboardPage />)
+
+    await screen.findByText('Refunds')
+    expect(within(refundCardOf()).getByText('฿0.00')).toBeInTheDocument()
+    expect(within(refundCardOf()).getByText('0 returns')).toBeInTheDocument()
+  })
+
+  it('hides the Refunds card with the other stat cards while the period fails to load', async () => {
+    ;(window.api.dashboard.stats as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('boom'))
+    render(<DashboardPage />)
+
+    await waitFor(() => expect(screen.getAllByRole('alert')[0]).toHaveTextContent('boom'))
+    expect(screen.queryByText('Refunds')).not.toBeInTheDocument()
+  })
+
+  describe('Write-offs card', () => {
+    function writeOffsCardOf(): HTMLElement {
+      return screen.getByText('Write-offs').closest('.stat-card') as HTMLElement
+    }
+
+    it('shows the pieces written off, their value at cost and the pieces of unknown cost, without a growth line', async () => {
+      ;(window.api.dashboard.stats as ReturnType<typeof vi.fn>).mockResolvedValue({
+        ...todayStats,
+        writeOffs: { quantity: 5, valueCents: 16000, unknownCostQuantity: 3 }
+      })
+      render(<DashboardPage />)
+      await screen.findByText('Write-offs')
+
+      expect(within(writeOffsCardOf()).getByText('5 pcs')).toBeInTheDocument()
+      expect(within(writeOffsCardOf()).getByText('฿160.00')).toBeInTheDocument()
+      expect(within(writeOffsCardOf()).getByText('+ 3 pcs cost unknown')).toBeInTheDocument()
+      expect(within(writeOffsCardOf()).queryByText(/vs previous period/)).not.toBeInTheDocument()
+    })
+
+    it('leaves out the unknown-cost line when every piece has a cost', async () => {
+      ;(window.api.dashboard.stats as ReturnType<typeof vi.fn>).mockResolvedValue({
+        ...todayStats,
+        writeOffs: { quantity: 1, valueCents: 8000, unknownCostQuantity: 0 }
+      })
+      render(<DashboardPage />)
+      await screen.findByText('Write-offs')
+
+      expect(within(writeOffsCardOf()).getByText('1 pc')).toBeInTheDocument()
+      expect(within(writeOffsCardOf()).getByText('฿80.00')).toBeInTheDocument()
+      expect(within(writeOffsCardOf()).queryByText(/cost unknown/)).not.toBeInTheDocument()
+    })
+
+    it('hides with the other stat cards while the period loads or fails', async () => {
+      ;(window.api.dashboard.stats as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('boom'))
+      render(<DashboardPage />)
+
+      expect(screen.getByText('Loading stats…')).toBeInTheDocument()
+      expect(screen.queryByText('Write-offs')).not.toBeInTheDocument()
+      await waitFor(() => expect(screen.getAllByRole('alert')[0]).toHaveTextContent('boom'))
+      expect(screen.queryByText('Write-offs')).not.toBeInTheDocument()
+    })
+
+    it('reloads with the Expiring soon card after a write-off from it', async () => {
+      const user = userEvent.setup()
+      const expiringRow = {
+        receiptId: 'r1',
+        productId: '2',
+        productName: 'Cat Food 1kg',
+        lotNumber: 'L-7',
+        expiryDate: '2026-12-01',
+        remaining: 3,
+        daysLeft: -6
+      }
+      ;(window.api.receiving.expiring as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce([expiringRow])
+        .mockResolvedValue([])
+      ;(window.api.dashboard.stats as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce(todayStats)
+        .mockResolvedValue({
+          ...todayStats,
+          writeOffs: { quantity: 3, valueCents: 0, unknownCostQuantity: 3 }
+        })
+      window.api.writeOffs = {
+        options: vi.fn().mockResolvedValue({
+          productName: 'Cat Food 1kg',
+          stock: 3,
+          lots: [
+            {
+              receiptId: 'r1',
+              lotNumber: 'L-7',
+              expiryDate: '2026-12-01',
+              receivedAt: '2026-11-01T03:00:00.000Z',
+              remaining: 3,
+              unitCostCents: null
+            }
+          ]
+        }),
+        create: vi.fn().mockResolvedValue({})
+      } as unknown as Window['api']['writeOffs']
+      render(<DashboardPage />)
+      await screen.findByText('Write-offs')
+      expect(within(writeOffsCardOf()).getByText('0 pcs')).toBeInTheDocument()
+
+      await user.click(
+        await screen.findByRole('button', {
+          name: 'Write off Cat Food 1kg, lot L-7, expires 2026-12-01'
+        })
+      )
+      const dialog = await screen.findByRole('dialog', {
+        name: 'Write off — Cat Food 1kg (in stock 3)'
+      })
+      await user.click(within(dialog).getByRole('button', { name: 'Write off' }))
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      // The period region shows its loading row while it reloads, so the card is found again.
+      await waitFor(() => expect(within(writeOffsCardOf()).getByText('3 pcs')).toBeInTheDocument())
+      expect(within(writeOffsCardOf()).getByText('+ 3 pcs cost unknown')).toBeInTheDocument()
+      expect(
+        await within(panel('Expiring soon')).findByText('Nothing expiring in the next 30 days.')
+      ).toBeInTheDocument()
+      expect(window.api.dashboard.stats).toHaveBeenCalledTimes(2)
+      expect(window.api.receiving.expiring).toHaveBeenCalledTimes(2)
+    })
+  })
+
   it("shows a neutral '—' growth indicator when the previous period has no data", async () => {
     ;(window.api.dashboard.stats as ReturnType<typeof vi.fn>).mockResolvedValue({
       current: { salesCents: 5000, orderCount: 1, unitsSold: 1, avgOrderValueCents: 5000 },
-      previous: { salesCents: 0, orderCount: 0, unitsSold: 0, avgOrderValueCents: 0 }
+      previous: { salesCents: 0, orderCount: 0, unitsSold: 0, avgOrderValueCents: 0 },
+      refunds: { refundCents: 0, returnCount: 0 },
+      writeOffs: { quantity: 0, valueCents: 0, unknownCostQuantity: 0 }
     })
     render(<DashboardPage />)
     await waitFor(() => expect(screen.getByText('Total Sales')).toBeInTheDocument())
@@ -126,7 +275,9 @@ describe('DashboardPage', () => {
   it('shows a negative growth indicator with a leading minus sign when the previous period was higher', async () => {
     ;(window.api.dashboard.stats as ReturnType<typeof vi.fn>).mockResolvedValue({
       current: { salesCents: 4000, orderCount: 2, unitsSold: 4, avgOrderValueCents: 2000 },
-      previous: { salesCents: 5000, orderCount: 2, unitsSold: 5, avgOrderValueCents: 2500 }
+      previous: { salesCents: 5000, orderCount: 2, unitsSold: 5, avgOrderValueCents: 2500 },
+      refunds: { refundCents: 0, returnCount: 0 },
+      writeOffs: { quantity: 0, valueCents: 0, unknownCostQuantity: 0 }
     })
     render(<DashboardPage />)
     await waitFor(() => expect(screen.getByText('Total Sales')).toBeInTheDocument())

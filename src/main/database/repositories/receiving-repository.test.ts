@@ -20,6 +20,7 @@ import {
   remainingByReceipt,
   updateReceiptDetails
 } from './receiving-repository'
+import { writeOffStock } from './write-off-repository'
 import type { ProductRecord } from '../../../shared/product'
 import type { ReceiptDetailsInput, ReceiveStockInput } from '../../../shared/receiving'
 
@@ -230,6 +231,39 @@ describe('receiving repository', () => {
       receive(product, 3, '2027-01-31')
 
       expect(remaining(product)).toEqual([['2027-01-31', 3]])
+    })
+
+    it('takes what was written off tied to a receipt from that receipt before handing out stock', () => {
+      const product = addProduct('1', 'Cat Food', 0)
+      receive(product, 10, '2027-03-31', { lotNumber: 'L1' })
+      receive(product, 10, '2026-12-01', { lotNumber: 'L2' })
+      const [l2] = remainingByReceipt(client.db, product.id)
+      writeOffStock(client.db, {
+        productId: product.id,
+        receiptId: l2.receipt.id,
+        quantity: 4,
+        reason: 'EXPIRED',
+        note: null
+      })
+      writeOffStock(client.db, {
+        productId: product.id,
+        receiptId: l2.receipt.id,
+        quantity: 1,
+        reason: 'DAMAGED',
+        note: null
+      })
+
+      expect(
+        remainingByReceipt(client.db, product.id).map(({ receipt, quantity, remaining }) => [
+          receipt.lotNumber,
+          receipt.quantity,
+          quantity,
+          remaining
+        ])
+      ).toEqual([
+        ['L2', 10, 5, 5],
+        ['L1', 10, 10, 10]
+      ])
     })
 
     it('treats the receipt written last as the newest when two share a received time', () => {

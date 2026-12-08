@@ -73,7 +73,7 @@ export function repackProduct(db: BetterSQLite3Database, input: RepackInput): Re
     // The bags opened are taken as the oldest bulk stock still on hand, read before it is deducted.
     // Stock beyond what the receipts account for (pre-0012 or ADJUST) is the oldest and has no details.
     const bulkReceipts = remainingByReceipt(tx, bulkProductId)
-    const received = bulkReceipts.reduce((sum, row) => sum + row.receipt.quantity, 0)
+    const received = bulkReceipts.reduce((sum, row) => sum + row.quantity, 0)
     const source =
       bulk.stock > received
         ? undefined

@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { eq, inArray, sql } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
-import { sales, saleItems, saleVoids, products, members } from '../schema'
+import { sales, saleItems, saleVoids, saleReturns, products, members } from '../schema'
 import type { SaleListItem } from '../../../shared/salesHistory'
 import type { SaleRecord, PaymentMethod, SaleStatus } from '../../../shared/sale'
+import type { ReturnState } from '../../../shared/returns'
 import { SaleValidationError } from './sale-repository'
 import { ProductNotFoundError } from './product-repository'
 import { changeStock } from './stock-ledger'
+import { getReturnsForSale, returnedPerSaleItem } from './return-repository'
 
 // Every row has a number after migration 0009, so a missing one is a broken database, not a value to show.
 function requireBillNumber(sale: { id: string; billNumber: number | null }): number {
@@ -17,6 +19,15 @@ function requireBillNumber(sale: { id: string; billNumber: number | null }): num
 }
 
 export function listSales(db: BetterSQLite3Database): SaleListItem[] {
+  const returned = returnedPerSaleItem(db)
+  const refunds = db
+    .select({
+      saleId: saleReturns.saleId,
+      cents: sql<number>`SUM(${saleReturns.refundCents})`.as('refunded_cents')
+    })
+    .from(saleReturns)
+    .groupBy(saleReturns.saleId)
+    .as('refunds_per_sale')
   const rows = db
     .select({
       id: sales.id,
@@ -29,10 +40,15 @@ export function listSales(db: BetterSQLite3Database): SaleListItem[] {
       createdAt: sales.createdAt,
       status: sales.status,
       paymentMethod: sales.paymentMethod,
-      itemCount: sql<number>`COUNT(${saleItems.id})`
+      itemCount: sql<number>`COUNT(${saleItems.id})`,
+      unitsSold: sql<number>`COALESCE(SUM(${saleItems.quantity}), 0)`,
+      unitsReturned: sql<number>`COALESCE(SUM(${returned.quantity}), 0)`,
+      refundedCents: sql<number>`COALESCE(MAX(${refunds.cents}), 0)`
     })
     .from(sales)
     .leftJoin(saleItems, eq(saleItems.saleId, sales.id))
+    .leftJoin(returned, eq(returned.saleItemId, saleItems.id))
+    .leftJoin(refunds, eq(refunds.saleId, sales.id))
     .leftJoin(members, eq(members.id, sales.memberId))
     .groupBy(sales.id)
     // billNumber pins the tie order of equal createdAt, so the later bill lists first after the reverse.
@@ -41,11 +57,17 @@ export function listSales(db: BetterSQLite3Database): SaleListItem[] {
 
   // Reversed so the returned list is newest-first for display.
   return rows
-    .map((row) => ({
+    .map(({ unitsSold, unitsReturned, ...row }) => ({
       ...row,
       status: row.status as SaleStatus,
       paymentMethod: row.paymentMethod as PaymentMethod,
-      billNumber: requireBillNumber(row)
+      billNumber: requireBillNumber(row),
+      // No line can return more than it sold, so equal totals mean every line came back in full.
+      returnState: (unitsReturned === 0
+        ? 'NONE'
+        : unitsReturned === unitsSold
+          ? 'FULL'
+          : 'PARTIAL') as ReturnState
     }))
     .reverse()
 }
@@ -110,7 +132,8 @@ export function getSaleWithItems(
     cashReceivedCents: sale.cashReceivedCents,
     createdAt: sale.createdAt,
     items,
-    ...(voidRecord ? { voidReason: voidRecord.reason, voidedAt: voidRecord.voidedAt } : {})
+    ...(voidRecord ? { voidReason: voidRecord.reason, voidedAt: voidRecord.voidedAt } : {}),
+    returns: getReturnsForSale(db, saleId)
   }
 }
 
@@ -145,6 +168,17 @@ export function voidSale(db: BetterSQLite3Database, saleId: string, reason: stri
     }
     if (sale.status !== 'COMPLETED') {
       throw new SaleAlreadyVoidError(saleId)
+    }
+    // Voiding would put the returned items back in stock a second time.
+    const hasReturns = tx
+      .select({ id: saleReturns.id })
+      .from(saleReturns)
+      .where(eq(saleReturns.saleId, saleId))
+      .get()
+    if (hasReturns) {
+      throw new SaleValidationError(
+        `Bill #${requireBillNumber(sale)} has returns and cannot be voided`
+      )
     }
 
     const now = new Date().toISOString()

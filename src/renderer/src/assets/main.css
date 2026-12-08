@@ -1210,7 +1210,7 @@ ul.alert-warning {
 
 .dashboard-stats {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   gap: var(--space-4);
 }
 
@@ -1447,6 +1447,22 @@ ul.alert-warning {
   font-size: 18px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+/* Return items has a five-column table. */
+.modal-panel.modal-panel-wide {
+  max-width: 640px;
+}
+
+.return-items-table input[type='number'],
+.stock-count-table input[type='number'] {
+  width: 72px;
+  text-align: right;
+}
+
+/* The row a scan just counted. */
+.stock-count-table tr.is-highlighted td {
+  background: var(--color-primary-soft);
 }
 
 /* ---- Receipt Settings ---- */

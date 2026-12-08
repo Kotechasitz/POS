@@ -1,18 +1,26 @@
 import { useEffect, useRef } from 'react'
 import type { SaleRecord } from '../../../../shared/sale'
+import { PAYMENT_METHOD_LABELS } from '../../../../shared/sale'
 import { usePrintReceipt } from '../receipt/usePrintReceipt'
 import { Money } from '../../../../shared/money'
 import { MEMBER_DISCOUNT_PERCENT } from '../../../../shared/member'
 import { formatDateTime } from '../../lib/formatDate'
+import { canReturnItems } from './returnedQuantities'
 
 export interface SaleDetailModalProps {
   sale: SaleRecord
   onClose: () => void
+  onReturnItems: () => void
 }
 
-function SaleDetailModal({ sale, onClose }: SaleDetailModalProps): React.JSX.Element {
+function SaleDetailModal({
+  sale,
+  onClose,
+  onReturnItems
+}: SaleDetailModalProps): React.JSX.Element {
   const panelRef = useRef<HTMLDivElement>(null)
   const { printing, error: printError, print } = usePrintReceipt()
+  const returns = sale.returns ?? []
 
   async function handlePrintCopyClick(): Promise<void> {
     // Sales History has no scan field: move focus off the button so a
@@ -101,6 +109,39 @@ function SaleDetailModal({ sale, onClose }: SaleDetailModalProps): React.JSX.Ele
         )}
         <p className="sale-detail-total">Total: {Money.fromCents(sale.totalCents).format()}</p>
 
+        {returns.length > 0 && (
+          <>
+            <ul className="sale-returns" aria-label="Returns">
+              {returns.map((saleReturn) => (
+                <li key={saleReturn.id}>
+                  <p className="sale-detail-meta">
+                    {`${formatDateTime(saleReturn.createdAt)} — Refund ${Money.fromCents(saleReturn.refundCents).format()} by ${PAYMENT_METHOD_LABELS[saleReturn.refundMethod]}`}
+                  </p>
+                  <p>{`Reason: ${saleReturn.reason}`}</p>
+                  <ul>
+                    {saleReturn.items.map((item) => (
+                      <li key={item.id}>
+                        {`${item.productName} × ${item.quantity}`}
+                        {!item.restocked && (
+                          <>
+                            {' '}
+                            <span className="badge badge-inactive">Not restocked</span>
+                          </>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+            <p className="sale-detail-total">
+              {`Refunded: ${Money.fromCents(
+                returns.reduce((sum, saleReturn) => sum + saleReturn.refundCents, 0)
+              ).format()}`}
+            </p>
+          </>
+        )}
+
         {printError && (
           <p role="alert" className="alert alert-danger">
             {printError}
@@ -108,6 +149,11 @@ function SaleDetailModal({ sale, onClose }: SaleDetailModalProps): React.JSX.Ele
         )}
 
         <div className="modal-actions">
+          {canReturnItems(sale) && (
+            <button type="button" className="btn btn-secondary" onClick={onReturnItems}>
+              Return items
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-secondary"

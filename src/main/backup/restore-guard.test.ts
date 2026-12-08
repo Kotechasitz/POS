@@ -1,5 +1,81 @@
-import { describe, it, expect } from 'vitest'
-import { blockCloseWhileRestoring, blockReloadWhileRestoring } from './restore-guard'
+import { describe, it, expect, vi } from 'vitest'
+import {
+  blockCloseWhileRestoring,
+  blockReloadWhileRestoring,
+  relaunchAfterRestore,
+  restartArgs
+} from './restore-guard'
+
+describe('restartArgs', () => {
+  it('marks a restart after a restore that replaced the data, keeping the launch arguments', () => {
+    expect(restartArgs(['.', '--inspect'], true)).toEqual([
+      '.',
+      '--inspect',
+      '--after-restore',
+      '--restored-data'
+    ])
+  })
+
+  it('marks a restart after a failed swap only as after-restore, not as replaced data', () => {
+    expect(restartArgs(['.'], false)).toEqual(['.', '--after-restore'])
+  })
+
+  it('drops the markers of a launch that itself followed a restore, so they never carry over', () => {
+    const launchAfterRestore = ['.', '--after-restore', '--restored-data']
+
+    expect(restartArgs(launchAfterRestore, false)).toEqual(['.', '--after-restore'])
+    expect(restartArgs(launchAfterRestore, true)).toEqual([
+      '.',
+      '--after-restore',
+      '--restored-data'
+    ])
+  })
+})
+
+describe('relaunchAfterRestore', () => {
+  function createFakes(flush: () => void = () => {}): {
+    app: Parameters<typeof relaunchAfterRestore>[0]
+    storage: Parameters<typeof relaunchAfterRestore>[1]
+    calls: string[]
+  } {
+    const calls: string[] = []
+    return {
+      app: {
+        relaunch: ({ args }) => void calls.push(`relaunch ${args.join(' ')}`),
+        releaseSingleInstanceLock: () => void calls.push('release'),
+        exit: (code) => void calls.push(`exit ${code}`)
+      },
+      storage: {
+        flushStorageData: () => {
+          calls.push('flush')
+          flush()
+        }
+      },
+      calls
+    }
+  }
+
+  it('saves local storage to disk before restarting', () => {
+    const { app, storage, calls } = createFakes()
+
+    relaunchAfterRestore(app, storage, ['--after-restore'])
+
+    expect(calls).toEqual(['flush', 'relaunch --after-restore', 'release', 'exit 0'])
+  })
+
+  it('still restarts when saving local storage fails', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { app, storage, calls } = createFakes(() => {
+      throw new Error('disk full')
+    })
+
+    relaunchAfterRestore(app, storage, ['--after-restore'])
+
+    expect(calls).toEqual(['flush', 'relaunch --after-restore', 'release', 'exit 0'])
+    expect(error).toHaveBeenCalledTimes(1)
+    error.mockRestore()
+  })
+})
 
 interface FakeInput {
   type: string

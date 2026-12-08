@@ -17,7 +17,9 @@ const list: SaleListItem[] = [
     createdAt: '2026-09-03T10:00:00.000Z',
     itemCount: 2,
     status: 'COMPLETED',
-    paymentMethod: 'CASH'
+    paymentMethod: 'CASH',
+    returnState: 'NONE',
+    refundedCents: 0
   }
 ]
 
@@ -32,7 +34,9 @@ const voidedList: SaleListItem = {
   createdAt: '2026-09-04T09:00:00.000Z',
   itemCount: 1,
   status: 'VOID',
-  paymentMethod: 'QR'
+  paymentMethod: 'QR',
+  returnState: 'NONE',
+  refundedCents: 0
 }
 
 const detail: SaleRecord = {
@@ -207,7 +211,9 @@ describe('SalesHistoryPage', () => {
       createdAt: localSept5.toISOString(),
       itemCount: 1,
       status: 'COMPLETED',
-      paymentMethod: 'CARD'
+      paymentMethod: 'CARD',
+      returnState: 'NONE',
+      refundedCents: 0
     }
     ;(window.api.salesHistory.list as ReturnType<typeof vi.fn>).mockResolvedValue([
       nearMidnightSale
@@ -244,7 +250,9 @@ describe('SalesHistoryPage', () => {
       createdAt: localSept5.toISOString(),
       itemCount: 1,
       status: 'COMPLETED',
-      paymentMethod: 'CARD'
+      paymentMethod: 'CARD',
+      returnState: 'NONE',
+      refundedCents: 0
     }
     ;(window.api.salesHistory.list as ReturnType<typeof vi.fn>).mockResolvedValue([toDateSale])
     render(<SalesHistoryPage />)
@@ -434,6 +442,133 @@ describe('SalesHistoryPage', () => {
 
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Disk is full'))
     expect(screen.getByRole('alert')).not.toHaveTextContent('Error invoking remote method')
+  })
+
+  it('filters by exact bill number, together with the other filters, and shows every bill again once cleared', async () => {
+    const user = userEvent.setup()
+    const bill42: SaleListItem = { ...list[0], id: 'sale-42', billNumber: 42 }
+    const bill142: SaleListItem = { ...list[0], id: 'sale-142', billNumber: 142 }
+    ;(window.api.salesHistory.list as ReturnType<typeof vi.fn>).mockResolvedValue([
+      bill42,
+      bill142,
+      voidedList
+    ])
+    render(<SalesHistoryPage />)
+    await waitFor(() => expect(screen.getByText('#142')).toBeInTheDocument())
+
+    await user.type(screen.getByLabelText('Bill #'), '42')
+
+    expect(screen.getByText('#42')).toBeInTheDocument()
+    expect(screen.queryByText('#142')).not.toBeInTheDocument()
+    expect(screen.queryByText('#2')).not.toBeInTheDocument()
+
+    await user.selectOptions(screen.getByLabelText('Filter by status'), 'VOID')
+    expect(screen.getByText('No matching sales')).toBeInTheDocument()
+
+    await user.selectOptions(screen.getByLabelText('Filter by status'), '')
+    await user.clear(screen.getByLabelText('Bill #'))
+
+    expect(screen.getByText('#42')).toBeInTheDocument()
+    expect(screen.getByText('#142')).toBeInTheDocument()
+    expect(screen.getByText('#2')).toBeInTheDocument()
+  })
+
+  it('marks partly and fully returned bills and hides Void on them', async () => {
+    const partly: SaleListItem = {
+      ...list[0],
+      id: 'sale-5',
+      billNumber: 5,
+      returnState: 'PARTIAL',
+      refundedCents: 1000
+    }
+    const full: SaleListItem = {
+      ...list[0],
+      id: 'sale-6',
+      billNumber: 6,
+      returnState: 'FULL',
+      refundedCents: 4000
+    }
+    ;(window.api.salesHistory.list as ReturnType<typeof vi.fn>).mockResolvedValue([
+      list[0],
+      partly,
+      full
+    ])
+    render(<SalesHistoryPage />)
+    await waitFor(() => expect(screen.getByText('#6')).toBeInTheDocument())
+
+    const rowOf = (bill: string): HTMLElement =>
+      screen.getByRole('cell', { name: bill }).closest('tr') as HTMLElement
+    expect(within(rowOf('#1')).getByRole('cell', { name: 'Completed' })).toBeInTheDocument()
+    expect(within(rowOf('#1')).getByRole('button', { name: 'Void' })).toBeInTheDocument()
+    expect(
+      within(rowOf('#5')).getByRole('cell', { name: 'Completed Partly returned' })
+    ).toBeInTheDocument()
+    expect(within(rowOf('#5')).queryByRole('button', { name: 'Void' })).not.toBeInTheDocument()
+    expect(
+      within(rowOf('#6')).getByRole('cell', { name: 'Completed Returned' })
+    ).toBeInTheDocument()
+    expect(within(rowOf('#6')).queryByRole('button', { name: 'Void' })).not.toBeInTheDocument()
+    // The Total column keeps the original bill total.
+    expect(within(rowOf('#6')).getByText('฿40.00')).toBeInTheDocument()
+  })
+
+  it('opens Return items from the bill detail, then reloads the detail and the list after saving', async () => {
+    const user = userEvent.setup()
+    const returnItems = vi.fn().mockResolvedValue({})
+    window.api.salesHistory.returnItems = returnItems
+    const afterReturn: SaleRecord = {
+      ...detail,
+      returns: [
+        {
+          id: 'ret-1',
+          saleId: 'sale-1',
+          reason: 'Flat',
+          refundMethod: 'CASH',
+          refundCents: 2000,
+          createdAt: '2026-09-04T09:00:00.000Z',
+          items: [
+            { id: 'ri-1', saleItemId: 'item-1', productName: 'Coke', quantity: 1, restocked: true }
+          ]
+        }
+      ]
+    }
+    ;(window.api.salesHistory.detail as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce({ ...detail, returns: [] })
+      .mockResolvedValueOnce(afterReturn)
+    render(<SalesHistoryPage />)
+    await waitFor(() => expect(screen.getByText('#1')).toBeInTheDocument())
+
+    await user.click(screen.getByRole('button', { name: 'View' }))
+    await user.click(await screen.findByRole('button', { name: 'Return items' }))
+
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    const returnDialog = screen.getByRole('dialog', { name: /^Return items — Bill #1/ })
+    await user.clear(within(returnDialog).getByRole('spinbutton'))
+    await user.type(within(returnDialog).getByRole('spinbutton'), '1')
+    await user.type(within(returnDialog).getByLabelText('Reason'), 'Flat')
+    await user.click(within(returnDialog).getByRole('button', { name: 'Confirm return' }))
+
+    expect(await screen.findByText('Refunded: ฿20.00')).toBeInTheDocument()
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(screen.getByRole('dialog', { name: 'Sale Detail' })).toBeInTheDocument()
+    expect(returnItems).toHaveBeenCalledTimes(1)
+    expect(window.api.salesHistory.detail).toHaveBeenCalledTimes(2)
+    expect(window.api.salesHistory.list).toHaveBeenCalledTimes(2)
+  })
+
+  it('goes back to the bill detail when Return items is cancelled', async () => {
+    const user = userEvent.setup()
+    window.api.salesHistory.returnItems = vi.fn()
+    render(<SalesHistoryPage />)
+    await waitFor(() => expect(screen.getByText('#1')).toBeInTheDocument())
+
+    await user.click(screen.getByRole('button', { name: 'View' }))
+    await user.click(await screen.findByRole('button', { name: 'Return items' }))
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    expect(screen.getByRole('dialog', { name: 'Sale Detail' })).toBeInTheDocument()
+    expect(window.api.salesHistory.returnItems).not.toHaveBeenCalled()
+    expect(window.api.salesHistory.detail).toHaveBeenCalledTimes(1)
   })
 
   it('shows "No matching sales" instead of "No sales yet" when filters exclude every sale', async () => {

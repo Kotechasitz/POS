@@ -16,8 +16,10 @@ import {
   ProductNotFoundError
 } from './product-repository'
 import { createMember, MemberNotFoundError } from './member-repository'
+import { heldCarts } from '../schema'
 import {
   discardHeldCart,
+  getHeldQuantities,
   holdCart,
   HeldCartNotFoundError,
   HeldCartValidationError,
@@ -227,6 +229,46 @@ describe('held cart repository', () => {
     client = createDbClient(dbFile, MIGRATIONS)
 
     expect(listHeldCarts(client.db)).toEqual([held])
+  })
+
+  it('sums the quantity of each product across every held cart, skipping lines it cannot read', () => {
+    const coke = addProduct('111', 'Coke')
+    const water = addProduct('222', 'Water', 1000)
+    holdCart(client.db, input({ items: [line(coke, 2)] }))
+    holdCart(client.db, input({ items: [line(coke, 1), line(water, 4)] }))
+    const raw = (itemsJson: string): void => {
+      client.db
+        .insert(heldCarts)
+        .values({
+          id: itemsJson,
+          label: null,
+          memberId: null,
+          discountMode: 'BAHT',
+          discountInput: '',
+          itemsJson,
+          heldAt: new Date().toISOString()
+        })
+        .run()
+    }
+    raw('not json')
+    raw('{"productId":"x","quantity":1}')
+    raw('null')
+    raw(
+      JSON.stringify([
+        null,
+        { productId: coke.id, quantity: 0 },
+        { productId: coke.id, quantity: 1.5 },
+        { productId: coke.id, quantity: '1' },
+        { productId: 5, quantity: 1 },
+        { productId: water.id, quantity: 1 }
+      ])
+    )
+
+    expect(getHeldQuantities(client.db)).toEqual({ [coke.id]: 3, [water.id]: 5 })
+  })
+
+  it('has no held quantities when nothing is held', () => {
+    expect(getHeldQuantities(client.db)).toEqual({})
   })
 
   it('goes into the backup with the rest of the database', async () => {

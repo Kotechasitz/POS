@@ -6,10 +6,12 @@ import {
   getSaleWithItems,
   voidSale
 } from '../database/repositories/sales-history-repository'
+import { createReturn } from '../database/repositories/return-repository'
 import { toCsv } from '../csv'
 import { Money } from '../../shared/money'
 import type { SaleListItem } from '../../shared/salesHistory'
 import type { SaleRecord } from '../../shared/sale'
+import type { CreateReturnInput, SaleReturnRecord } from '../../shared/returns'
 
 export function registerSalesHistoryHandlers(db: BetterSQLite3Database): void {
   ipcMain.handle('salesHistory:list', (): SaleListItem[] => {
@@ -22,6 +24,11 @@ export function registerSalesHistoryHandlers(db: BetterSQLite3Database): void {
 
   ipcMain.handle('salesHistory:void', (_event, saleId: string, reason: string): SaleRecord => {
     return voidSale(db, saleId, reason)
+  })
+
+  // createReturn checks every field itself; the refund is worked out again in main.
+  ipcMain.handle('salesHistory:return', (_event, input: unknown): SaleReturnRecord => {
+    return createReturn(db, input as CreateReturnInput)
   })
 
   ipcMain.handle(
@@ -62,6 +69,9 @@ export function registerSalesHistoryHandlers(db: BetterSQLite3Database): void {
           // Phone only, never the member's name: exported CSV files get passed around (PDPA).
           sale.memberPhone ?? '',
           Money.fromCents(sale.totalCents).format(),
+          (sale.returns ?? [])
+            .reduce((sum, row) => sum.add(Money.fromCents(row.refundCents)), Money.fromCents(0))
+            .format(),
           sale.status
         ]
       })
@@ -78,6 +88,7 @@ export function registerSalesHistoryHandlers(db: BetterSQLite3Database): void {
           'Member Discount',
           'Member Phone',
           'Total',
+          'Refunded',
           'Status'
         ],
         rows

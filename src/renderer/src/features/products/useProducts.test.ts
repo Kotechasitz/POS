@@ -79,6 +79,26 @@ describe('useProducts', () => {
     expect(window.api.products.list).toHaveBeenCalledTimes(2)
   })
 
+  it('refresh reloads the list with the current query and shows the new rows', async () => {
+    const { result } = renderHook(() => useProducts())
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    act(() => {
+      result.current.setQuery('wat')
+    })
+    await waitFor(() => expect(window.api.products.list).toHaveBeenLastCalledWith('wat'))
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    const updated = { ...sampleProduct, stock: 2 }
+    ;(window.api.products.list as ReturnType<typeof vi.fn>).mockResolvedValue([updated])
+
+    await act(async () => {
+      await result.current.refresh()
+    })
+
+    expect(window.api.products.list).toHaveBeenCalledTimes(3)
+    expect(window.api.products.list).toHaveBeenLastCalledWith('wat')
+    expect(result.current.products).toEqual([updated])
+  })
+
   describe('receive', () => {
     const input = {
       productId: '1',
