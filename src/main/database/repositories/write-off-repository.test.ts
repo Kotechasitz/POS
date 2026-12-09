@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { randomUUID } from 'node:crypto'
 
 const isMock = vi.hoisted(() => ({ dev: true }))
 vi.mock('@electron-toolkit/utils', () => ({ is: isMock }))
@@ -62,6 +63,28 @@ describe('write-off repository', () => {
       [{ productId: product.id, productName: product.name, unitPriceCents: 100, quantity }],
       'CASH'
     )
+  }
+
+  // Today's completeSale writes columns an older schema lacks, so the old app's sale is written in SQL.
+  function sellOnOldSchema(product: ProductRecord, quantity: number): void {
+    const saleId = randomUUID()
+    const now = new Date().toISOString()
+    client.sqlite
+      .prepare('INSERT INTO sales (id, bill_number, total_cents, created_at) VALUES (?, 1, ?, ?)')
+      .run(saleId, 100 * quantity, now)
+    client.sqlite
+      .prepare(
+        'INSERT INTO sale_items (id, sale_id, product_id, product_name, price_cents, quantity, total_cents) VALUES (?, ?, ?, ?, 100, ?, ?)'
+      )
+      .run(randomUUID(), saleId, product.id, product.name, quantity, 100 * quantity)
+    client.sqlite
+      .prepare('UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ?')
+      .run(quantity, now, product.id)
+    client.sqlite
+      .prepare(
+        "INSERT INTO stock_transactions (id, product_id, type, quantity, reference_id, created_at) VALUES (?, ?, 'SALE', ?, ?, ?)"
+      )
+      .run(randomUUID(), product.id, -quantity, saleId, now)
   }
 
   function writeOff(
@@ -362,7 +385,7 @@ describe('write-off repository', () => {
       lotNumber: 'L1',
       unitCostCents: null
     })
-    sell(food, 3)
+    sellOnOldSchema(food, 3)
     const newTables = (): unknown[] =>
       client.sqlite
         .prepare(

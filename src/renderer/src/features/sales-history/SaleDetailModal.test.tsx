@@ -25,6 +25,7 @@ const sale: SaleRecord = {
       productName: 'Coke',
       priceCents: 2000,
       quantity: 3,
+      discountCents: 0,
       totalCents: 6000
     }
   ]
@@ -40,6 +41,37 @@ describe('SaleDetailModal', () => {
     expect(screen.getByText('Total: ฿60.00')).toBeInTheDocument()
     expect(screen.queryByText(/Subtotal/)).not.toBeInTheDocument()
     expect(screen.queryByText(/Discount/)).not.toBeInTheDocument()
+  })
+
+  it('shows a discounted line at its price before the discount, with the discount under it', () => {
+    const withToy: SaleRecord = {
+      ...sale,
+      totalCents: 11000,
+      items: [
+        ...sale.items,
+        {
+          id: 'item-toy',
+          saleId: 'sale-1',
+          productId: 't',
+          productName: 'Toy',
+          priceCents: 10000,
+          quantity: 1,
+          discountCents: 5000,
+          totalCents: 5000
+        }
+      ]
+    }
+    render(<SaleDetailModal sale={withToy} onClose={vi.fn()} onReturnItems={vi.fn()} />)
+
+    const [cokeRow, toyRow] = within(screen.getByRole('table')).getAllByRole('row').slice(1)
+    const toyCells = within(toyRow).getAllByRole('cell')
+    expect(toyCells[0]).toHaveTextContent('Discount −฿50.00')
+    expect(toyCells[3]).toHaveTextContent(/^฿100\.00$/)
+    expect(within(cokeRow).getAllByRole('cell')[3]).toHaveTextContent(/^฿60\.00$/)
+    expect(within(cokeRow).queryByText(/Discount/)).not.toBeInTheDocument()
+    expect(screen.getAllByText(/^Discount −/)).toHaveLength(1)
+    expect(screen.getByText('Total: ฿110.00')).toBeInTheDocument()
+    expect(screen.queryByText(/Subtotal/)).not.toBeInTheDocument()
   })
 
   it('shows Subtotal, Discount and Total for a discounted sale', () => {
@@ -185,6 +217,7 @@ describe('SaleDetailModal', () => {
           productName: 'Water',
           priceCents: 1000,
           quantity: 1,
+          discountCents: 0,
           totalCents: 1000
         }
       ]

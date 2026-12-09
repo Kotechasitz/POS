@@ -23,8 +23,8 @@ const DATA: ReceiptData = {
   billNumber: 12,
   createdAt: new Date(2026, 11, 6, 14, 5).toISOString(),
   lines: [
-    { name: 'อาหารแมว', quantity: 2, unitPriceCents: 2000, lineTotalCents: 4000 },
-    { name: 'ทรายแมว', quantity: 1, unitPriceCents: 3000, lineTotalCents: 3000 }
+    { name: 'อาหารแมว', quantity: 2, unitPriceCents: 2000, lineTotalCents: 4000, discountCents: 0 },
+    { name: 'ทรายแมว', quantity: 1, unitPriceCents: 3000, lineTotalCents: 3000, discountCents: 0 }
   ],
   subtotalCents: 7000,
   discountCents: 600,
@@ -94,10 +94,42 @@ describe('buildReceiptHtml', () => {
     expect(text).toContain('อาหารแมว 2 x ฿20.00 ฿40.00')
     expect(text).toContain('ทรายแมว 1 x ฿30.00 ฿30.00')
     expect(text).toContain('รวม ฿70.00')
-    expect(text).toContain('ส่วนลด ฿6.00')
-    expect(text).toContain('ส่วนลดสมาชิก ฿4.00')
+    expect(text).toContain('ส่วนลดท้ายบิล -฿6.00')
+    expect(text).toContain('ส่วนลดสมาชิก -฿4.00')
     expect(text).toContain('ยอดสุทธิ ฿60.00')
     expect(text).toContain('ชำระโดย เงินสด')
+  })
+
+  it('shows a discounted line at its full price with a discount row under it, and none under other lines', () => {
+    const html = buildReceiptHtml(
+      SETTINGS,
+      {
+        ...DATA,
+        lines: [
+          {
+            name: 'ของเล่นแมว',
+            quantity: 1,
+            unitPriceCents: 10000,
+            lineTotalCents: 10000,
+            discountCents: 5000
+          },
+          ...DATA.lines
+        ]
+      },
+      null
+    )
+    const items = textOf(
+      html.slice(html.indexOf('<div class="items">'), html.indexOf('<div class="totals">'))
+    )
+    const totals = textOf(html.slice(html.indexOf('<div class="totals">')))
+
+    expect(items).toContain(
+      'ของเล่นแมว 1 x ฿100.00 ฿100.00 ส่วนลด -฿50.00 อาหารแมว 2 x ฿20.00 ฿40.00 ทรายแมว'
+    )
+    expect(items.match(/ส่วนลด/g)).toHaveLength(1)
+    // The same bill also has a bill discount; it is told apart from the line's row in the totals.
+    expect(totals).toContain('ส่วนลดท้ายบิล -฿6.00')
+    expect(totals).not.toContain('ส่วนลด -฿50.00')
   })
 
   it('leaves out discount rows when there is no discount', () => {
@@ -164,7 +196,8 @@ describe('buildReceiptHtml', () => {
             name: '<script>alert(2)</script>',
             quantity: 1,
             unitPriceCents: 100,
-            lineTotalCents: 100
+            lineTotalCents: 100,
+            discountCents: 0
           }
         ]
       },
@@ -211,6 +244,7 @@ describe('toReceiptData', () => {
         productName: 'Water',
         priceCents: 1000,
         quantity: 2,
+        discountCents: 0,
         totalCents: 2000
       }
     ],
@@ -222,7 +256,9 @@ describe('toReceiptData', () => {
     expect(toReceiptData(sale, true)).toEqual({
       billNumber: 7,
       createdAt: '2026-12-06T07:00:00.000Z',
-      lines: [{ name: 'Water', quantity: 2, unitPriceCents: 1000, lineTotalCents: 2000 }],
+      lines: [
+        { name: 'Water', quantity: 2, unitPriceCents: 1000, lineTotalCents: 2000, discountCents: 0 }
+      ],
       subtotalCents: 2000,
       discountCents: 250,
       memberDiscountCents: 88,
@@ -234,6 +270,39 @@ describe('toReceiptData', () => {
       copy: true
     })
     expect(buildReceiptHtml(SETTINGS, toReceiptData(sale, false), null)).not.toContain('0812345678')
+  })
+
+  it('shows a discounted line before its discount, keeping the subtotal after line discounts', () => {
+    const discounted: SaleRecord = {
+      ...sale,
+      totalCents: 5000,
+      discountCents: 0,
+      memberId: null,
+      memberDiscountCents: 0,
+      items: [
+        {
+          ...sale.items[0],
+          productName: 'Toy',
+          priceCents: 10000,
+          quantity: 1,
+          discountCents: 5000,
+          totalCents: 5000
+        }
+      ]
+    }
+
+    const data = toReceiptData(discounted, false)
+
+    expect(data.lines).toEqual([
+      {
+        name: 'Toy',
+        quantity: 1,
+        unitPriceCents: 10000,
+        lineTotalCents: 10000,
+        discountCents: 5000
+      }
+    ])
+    expect(data.subtotalCents).toBe(5000)
   })
 
   it('has no member name for a sale without a member', () => {

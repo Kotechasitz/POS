@@ -767,5 +767,36 @@ describe('getTopProducts', () => {
       { productId: a.id, productName: 'A', totalQuantity: 3, totalRevenueCents: 300 }
     ])
   })
+
+  it('counts top product revenue after line discounts and returns', () => {
+    const food = createProduct(client.db, {
+      barcode: '1',
+      name: 'Food',
+      priceCents: 10000,
+      stock: 50
+    })
+    const sale = completeSale(
+      client.db,
+      [
+        {
+          productId: food.id,
+          productName: food.name,
+          unitPriceCents: food.priceCents,
+          quantity: 3,
+          discountCents: 2000
+        }
+      ],
+      'CASH'
+    )
+    expect(getTopProducts(client.db)).toEqual([
+      { productId: food.id, productName: 'Food', totalQuantity: 3, totalRevenueCents: 28000 }
+    ])
+
+    returnLine(client, sale, 0, 1)
+
+    expect(getTopProducts(client.db)).toEqual([
+      { productId: food.id, productName: 'Food', totalQuantity: 2, totalRevenueCents: 18667 }
+    ])
+  })
 })
 

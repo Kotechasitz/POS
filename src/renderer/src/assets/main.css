@@ -901,7 +901,7 @@ ul.alert-warning {
 
 /* Right panel: title, scrolling cart, checkout pinned to the bottom. */
 .pos-cart-panel {
-  width: 400px;
+  width: 452px;
   flex-shrink: 0;
   min-height: 0;
   display: flex;
@@ -942,16 +942,18 @@ ul.alert-warning {
   white-space: nowrap;
 }
 
-/* Name over a small unit price on the left; stepper, line total and Remove
-   span both lines, so a row is one touch target tall. */
+/* Name over a small unit price on the left; stepper, line total, Discount and
+   Remove span both lines, so a row is one touch target tall. */
 .cart-table tbody tr {
   display: grid;
   /* Each row is its own grid: a minimum total width keeps the steppers of
      ฿7.00 and ฿120.00 rows in one column. */
-  grid-template-columns: minmax(0, 1fr) auto minmax(76px, auto) auto;
+  grid-template-columns: minmax(0, 1fr) auto minmax(76px, auto) auto auto;
+  /* The third line holds the line's discount; it has no height without one. */
   grid-template-areas:
-    'name qty total remove'
-    'unit qty total remove';
+    'name qty total discount remove'
+    'unit qty total discount remove'
+    'disc disc disc . .';
   align-items: center;
   column-gap: var(--space-2);
   padding: var(--space-1) var(--space-3);
@@ -991,6 +993,15 @@ ul.alert-warning {
   color: var(--color-ink-muted);
 }
 
+.cart-table .cart-cell-line-discount {
+  grid-area: disc;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--color-danger-ink);
+}
+
 .cart-table .cart-cell-qty {
   grid-area: qty;
 }
@@ -999,6 +1010,10 @@ ul.alert-warning {
   grid-area: total;
   font-size: 15px;
   font-weight: 700;
+}
+
+.cart-table .cart-cell-discount {
+  grid-area: discount;
 }
 
 .cart-table .cart-cell-remove {

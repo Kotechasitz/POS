@@ -336,7 +336,9 @@ export function getTopProducts(db: BetterSQLite3Database, limit: number = 5): To
       productId: saleItems.productId,
       productName: products.name,
       totalQuantity: keptQuantity,
-      totalRevenueCents: sql<number>`SUM(${saleItems.totalCents} - ${returnedQuantity} * ${saleItems.priceCents})`
+      // What was kept after line discounts: the returned units' worth is rounded half up the same
+      // way refundForLines rounds it (SQLite's integer division floors these non-negative values).
+      totalRevenueCents: sql<number>`SUM(${saleItems.totalCents} - (2 * ${saleItems.totalCents} * ${returnedQuantity} + ${saleItems.quantity}) / (2 * ${saleItems.quantity}))`
     })
     .from(saleItems)
     .innerJoin(sales, eq(saleItems.saleId, sales.id))

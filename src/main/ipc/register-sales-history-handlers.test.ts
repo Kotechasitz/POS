@@ -148,13 +148,14 @@ describe('registerSalesHistoryHandlers', () => {
     expect(written.startsWith('\uFEFF')).toBe(true)
     const [header, ...rows] = written.replace('\uFEFF', '').split(/\r?\n/)
     expect(header).toBe(
-      'Bill #,Date,Time,Payment Method,Items,Subtotal,Discount,Member Discount,Member Phone,Total,Refunded,Status'
+      'Bill #,Date,Time,Payment Method,Items,Item Discount,Subtotal,Discount,Member Discount,Member Phone,Total,Refunded,Status'
     )
     // Both sales can share a createdAt millisecond, so their order in the file isn't fixed.
     const cells = rows.filter((row) => row.length > 0).map((row) => row.split(',').slice(4))
     expect(cells).toHaveLength(2)
     expect(cells).toContainEqual([
       '2x Water',
+      '฿0.00',
       '฿20.00',
       '฿2.50',
       '฿0.88',
@@ -165,6 +166,7 @@ describe('registerSalesHistoryHandlers', () => {
     ])
     expect(cells).toContainEqual([
       '2x Water',
+      '฿0.00',
       '฿20.00',
       '฿2.50',
       '฿0.00',
@@ -233,6 +235,7 @@ describe('registerSalesHistoryHandlers', () => {
       secondDate.toLocaleTimeString(),
       'CASH',
       '2x Water',
+      '฿0.00',
       '฿20.00',
       '฿2.50',
       '฿0.88',
@@ -245,6 +248,7 @@ describe('registerSalesHistoryHandlers', () => {
     expect(firstRow.slice(3)).toEqual([
       'QR',
       '1x Water',
+      '฿0.00',
       '฿10.00',
       '฿0.00',
       '฿0.00',
@@ -327,6 +331,42 @@ describe('registerSalesHistoryHandlers', () => {
     const [header, row] = fs.readFileSync(tmpPath, 'utf-8').replace('﻿', '').split(/\r?\n/)
     expect(header.split(',').slice(-3)).toEqual(['Total', 'Refunded', 'Status'])
     expect(row.split(',').slice(-3)).toEqual(['฿30.00', '฿20.00', 'COMPLETED'])
+    fs.rmSync(tmpPath)
+  })
+
+  it('salesHistory:exportCsv shows line discounts in Items and in an Item Discount column before Subtotal', async () => {
+    const toy = createProduct(client.db, {
+      barcode: '333',
+      name: 'Toy',
+      priceCents: 10000,
+      stock: 5
+    })
+    const toyLine: SaleLineInput = {
+      productId: toy.id,
+      productName: toy.name,
+      unitPriceCents: toy.priceCents,
+      quantity: 1
+    }
+    const discounted = completeSale(client.db, [{ ...toyLine, discountCents: 5000 }], 'CASH')
+    const plain = completeSale(client.db, [toyLine], 'CASH')
+    const tmpPath = path.join(os.tmpdir(), `pos-export-${Math.random()}-line-discount.csv`)
+    ;(dialog.showSaveDialog as ReturnType<typeof vi.fn>).mockResolvedValue({
+      canceled: false,
+      filePath: tmpPath
+    })
+
+    await handlers.get('salesHistory:exportCsv')!({}, [{ id: discounted.id }, { id: plain.id }])
+
+    const [header, ...rows] = fs.readFileSync(tmpPath, 'utf-8').replace('﻿', '').split(/\r?\n/)
+    const columns = header.split(',')
+    expect(columns.indexOf('Item Discount')).toBe(columns.indexOf('Subtotal') - 1)
+    const items = columns.indexOf('Items')
+    expect(
+      rows.filter((row) => row.length > 0).map((row) => row.split(',').slice(items, items + 3))
+    ).toEqual([
+      ['1x Toy (-฿50.00)', '฿50.00', '฿50.00'],
+      ['1x Toy', '฿0.00', '฿100.00']
+    ])
     fs.rmSync(tmpPath)
   })
 

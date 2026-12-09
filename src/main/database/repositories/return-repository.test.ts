@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 
 const isMock = vi.hoisted(() => ({ dev: true }))
@@ -13,12 +14,13 @@ import { saleReturnItems, saleReturns, stockReceipts, stockTransactions } from '
 import { createProduct, getProductById, searchProducts, updateProduct } from './product-repository'
 import { completeSale } from './sale-repository'
 import { createMember } from './member-repository'
-import { listSales, voidSale } from './sales-history-repository'
+import { getSaleWithItems, listSales, voidSale } from './sales-history-repository'
 import { receiveStock } from './receiving-repository'
 import { repackProduct } from './repack-repository'
 import { createReturn, getReturnsForSale, ReturnValidationError } from './return-repository'
 import type { ProductRecord } from '../../../shared/product'
 import type { SaleRecord } from '../../../shared/sale'
+import { refundForLines } from '../../../shared/returns'
 import type { CreateReturnInput, ReturnLineInput } from '../../../shared/returns'
 
 const MIGRATIONS = path.resolve(__dirname, '../../../../drizzle')
@@ -64,6 +66,30 @@ describe('return repository', () => {
       discountCents,
       memberId
     )
+  }
+
+  // Today's completeSale writes columns an older schema lacks, so the old app's sale is written in SQL.
+  function sellOnOldSchema(product: ProductRecord, quantity: number): string {
+    const saleId = randomUUID()
+    const now = new Date().toISOString()
+    const totalCents = product.priceCents * quantity
+    client.sqlite
+      .prepare('INSERT INTO sales (id, bill_number, total_cents, created_at) VALUES (?, 1, ?, ?)')
+      .run(saleId, totalCents, now)
+    client.sqlite
+      .prepare(
+        'INSERT INTO sale_items (id, sale_id, product_id, product_name, price_cents, quantity, total_cents) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(randomUUID(), saleId, product.id, product.name, product.priceCents, quantity, totalCents)
+    client.sqlite
+      .prepare('UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ?')
+      .run(quantity, now, product.id)
+    client.sqlite
+      .prepare(
+        "INSERT INTO stock_transactions (id, product_id, type, quantity, reference_id, created_at) VALUES (?, ?, 'SALE', ?, ?, ?)"
+      )
+      .run(randomUUID(), product.id, -quantity, saleId, now)
+    return saleId
   }
 
   function returnInput(sale: SaleRecord, lines: ReturnLineInput[]): CreateReturnInput {
@@ -224,6 +250,46 @@ describe('return repository', () => {
     expect(refunds.reduce((sum, cents) => sum + cents, 0)).toBe(sale.totalCents)
   })
 
+  it('records the refund shown in the preview for a discounted line returned in parts', () => {
+    const food = addProduct('1', 'Cat Food', 10000, 10)
+    const sale = completeSale(
+      client.db,
+      [
+        {
+          productId: food.id,
+          productName: food.name,
+          unitPriceCents: food.priceCents,
+          quantity: 3,
+          discountCents: 2000
+        }
+      ],
+      'CASH',
+      1000
+    )
+    expect(sale.totalCents).toBe(27000)
+
+    const refunds = [1, 2, 3].map(() => {
+      // Built the way ReturnItemsModal builds its preview from the bill detail.
+      const shown = getSaleWithItems(client.db, sale.id)!
+      const earlier = shown.returns ?? []
+      const preview = refundForLines(
+        {
+          totalCents: shown.totalCents,
+          items: shown.items,
+          returnedBefore: earlier.flatMap((saleReturn) => saleReturn.items),
+          refundedBeforeCents: earlier.reduce((sum, saleReturn) => sum + saleReturn.refundCents, 0)
+        },
+        [{ saleItemId: shown.items[0].id, quantity: 1 }]
+      ).refundCents
+      const stored = createReturn(client.db, returnInput(sale, [line(sale, 0, 1)])).refundCents
+      expect(stored).toBe(preview)
+      return stored
+    })
+
+    expect(refunds).toEqual([9000, 9000, 9000])
+    expect(refunds.reduce((sum, cents) => sum + cents, 0)).toBe(27000)
+  })
+
   it('rejects bad input with ReturnValidationError and changes nothing', () => {
     const food = addProduct('1', 'Cat Food', 10000, 10)
     const sale = sell([[food, 3]])
@@ -366,13 +432,14 @@ describe('return repository', () => {
 
     client = createDbClient(legacyFile, legacyMigrations)
     const food = addProduct('1', 'Cat Food', 10000, 10)
-    const sale = sell([[food, 2]])
+    const saleId = sellOnOldSchema(food, 2)
     expect(
       client.sqlite.prepare("SELECT name FROM sqlite_master WHERE name = 'sale_returns'").get()
     ).toBeUndefined()
     client.sqlite.close()
 
     client = createDbClient(legacyFile, MIGRATIONS)
+    const sale = getSaleWithItems(client.db, saleId)!
 
     const tables = client.sqlite
       .prepare("SELECT name FROM sqlite_master WHERE name IN ('sale_returns', 'sale_return_items')")

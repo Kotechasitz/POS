@@ -44,6 +44,7 @@ describe('useCompleteSale', () => {
           productName: 'Coke',
           priceCents: 2000,
           quantity: 2,
+          discountCents: 0,
           totalCents: 4000
         }
       ]
@@ -58,7 +59,9 @@ describe('useCompleteSale', () => {
     })
 
     expect(window.api.sales.complete).toHaveBeenCalledWith(
-      [{ productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 2 }],
+      [
+        { productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 2, discountCents: 0 }
+      ],
       'CASH',
       0,
       null,
@@ -93,9 +96,51 @@ describe('useCompleteSale', () => {
     })
 
     expect(window.api.sales.complete).toHaveBeenCalledWith(
-      [{ productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 2 }],
+      [
+        { productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 2, discountCents: 0 }
+      ],
       'CASH',
       500,
+      null,
+      null
+    )
+  })
+
+  it('sends each line’s discount in satang, clamped to the line', async () => {
+    const water = { ...coke, productId: '2', barcode: '222', name: 'Water', unitPriceCents: 1000 }
+    useCartStore.setState({
+      items: [
+        { ...coke, discount: { mode: 'PERCENT', input: '10' } },
+        { ...water, quantity: 1, discount: { mode: 'BAHT', input: '50' } }
+      ]
+    })
+    ;(window.api.sales.complete as ReturnType<typeof vi.fn>).mockResolvedValue(null)
+
+    const { result } = renderHook(() => useCompleteSale())
+
+    await act(async () => {
+      await result.current.completeSale('QR', 0)
+    })
+
+    expect(window.api.sales.complete).toHaveBeenCalledWith(
+      [
+        {
+          productId: '1',
+          productName: 'Coke',
+          unitPriceCents: 2000,
+          quantity: 2,
+          discountCents: 400
+        },
+        {
+          productId: '2',
+          productName: 'Water',
+          unitPriceCents: 1000,
+          quantity: 1,
+          discountCents: 1000
+        }
+      ],
+      'QR',
+      0,
       null,
       null
     )
@@ -125,7 +170,9 @@ describe('useCompleteSale', () => {
     })
 
     expect(window.api.sales.complete).toHaveBeenCalledWith(
-      [{ productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 2 }],
+      [
+        { productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 2, discountCents: 0 }
+      ],
       'QR',
       0,
       'm-1',
@@ -158,7 +205,9 @@ describe('useCompleteSale', () => {
     })
 
     expect(window.api.sales.complete).toHaveBeenCalledWith(
-      [{ productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 2 }],
+      [
+        { productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 2, discountCents: 0 }
+      ],
       'CASH',
       0,
       null,

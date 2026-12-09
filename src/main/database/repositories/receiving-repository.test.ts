@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { randomUUID } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 
 const isMock = vi.hoisted(() => ({ dev: true }))
@@ -67,6 +68,28 @@ describe('receiving repository', () => {
       [{ productId: product.id, productName: product.name, unitPriceCents: 100, quantity }],
       'CASH'
     )
+  }
+
+  // Today's completeSale writes columns an older schema lacks, so the old app's sale is written in SQL.
+  function sellOnOldSchema(product: ProductRecord, quantity: number): void {
+    const saleId = randomUUID()
+    const now = new Date().toISOString()
+    client.sqlite
+      .prepare('INSERT INTO sales (id, bill_number, total_cents, created_at) VALUES (?, 1, ?, ?)')
+      .run(saleId, 100 * quantity, now)
+    client.sqlite
+      .prepare(
+        'INSERT INTO sale_items (id, sale_id, product_id, product_name, price_cents, quantity, total_cents) VALUES (?, ?, ?, ?, 100, ?, ?)'
+      )
+      .run(randomUUID(), saleId, product.id, product.name, quantity, 100 * quantity)
+    client.sqlite
+      .prepare('UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ?')
+      .run(quantity, now, product.id)
+    client.sqlite
+      .prepare(
+        "INSERT INTO stock_transactions (id, product_id, type, quantity, reference_id, created_at) VALUES (?, ?, 'SALE', ?, ?, ?)"
+      )
+      .run(randomUUID(), product.id, -quantity, saleId, now)
   }
 
   function remaining(product: ProductRecord): [string | null, number][] {
@@ -410,7 +433,7 @@ describe('receiving repository', () => {
     // Stock via ADJUST: createProduct with stock writes stock_receipts, which this schema lacks.
     const product = addProduct('1', 'Cat Food', 0)
     updateProduct(client.db, product.id, { stock: 5 })
-    sell(product, 2)
+    sellOnOldSchema(product, 2)
     expect(
       client.sqlite.prepare("SELECT name FROM sqlite_master WHERE name = 'stock_receipts'").get()
     ).toBeUndefined()

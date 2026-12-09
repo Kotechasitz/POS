@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { Money } from '../../../../shared/money'
+import type { DiscountMode, HeldDiscount } from '../../../../shared/heldCart'
 
 export interface CartItem {
   productId: string
@@ -8,6 +9,8 @@ export interface CartItem {
   unitPriceCents: number
   stock: number
   quantity: number
+  // Off the whole line, kept as typed so a percent follows quantity changes.
+  discount?: HeldDiscount
 }
 
 export interface ScannedProduct {
@@ -38,6 +41,7 @@ interface CartState {
   decrementItem: (productId: string) => void
   setQuantity: (productId: string, quantity: number) => CartActionResult
   removeItem: (productId: string) => void
+  setLineDiscount: (productId: string, discount: HeldDiscount | null) => void
   clear: () => void
   restoreItems: (items: CartItem[]) => void
   syncStock: (productId: string, stock: number) => void
@@ -135,6 +139,22 @@ export const useCartStore = create<CartState>((set, get) => ({
     set({ items: get().items.filter((item) => item.productId !== productId) })
   },
 
+  setLineDiscount: (productId, discount) => {
+    set({
+      items: get().items.map((item) => {
+        if (item.productId !== productId) {
+          return item
+        }
+        if (discount) {
+          return { ...item, discount }
+        }
+        const withoutDiscount = { ...item }
+        delete withoutDiscount.discount
+        return withoutDiscount
+      })
+    })
+  },
+
   clear: () => set({ items: [] }),
 
   restoreItems: (items) => set({ items }),
@@ -150,13 +170,56 @@ export const useCartStore = create<CartState>((set, get) => ({
   }
 }))
 
+// A percent is turned into baht from the given base; only the resulting
+// cents are sent with the sale. Null means the input is not a valid discount.
+export function parseDiscount(mode: DiscountMode, input: string, baseCents: number): Money | null {
+  if (input.trim().length === 0) {
+    return Money.fromCents(0)
+  }
+  if (mode === 'BAHT') {
+    return Money.parseBaht(input)
+  }
+  const percent = Money.parsePercent(input)
+  return percent === null ? null : Money.fromCents(baseCents).percentOf(percent)
+}
+
+// Before any discount.
 export function lineTotalCents(item: CartItem): number {
   return Money.fromCents(item.unitPriceCents).multiply(item.quantity).cents
 }
 
+// Never more than the line, so a baht discount left over from a larger
+// quantity can't make a total negative; an unreadable input counts as none.
+export function lineDiscountCents(item: CartItem): number {
+  if (!item.discount) {
+    return 0
+  }
+  const lineCents = lineTotalCents(item)
+  const discount = parseDiscount(item.discount.mode, item.discount.input, lineCents)
+  return discount ? Math.min(discount.cents, lineCents) : 0
+}
+
+export function lineNetCents(item: CartItem): number {
+  const discount = Money.fromCents(lineDiscountCents(item))
+  return Money.fromCents(lineTotalCents(item)).subtract(discount).cents
+}
+
+// After line discounts: the base for the bill discount and the member discount.
 export function cartTotalCents(items: CartItem[]): number {
   return items.reduce(
-    (total, item) => total.add(Money.fromCents(lineTotalCents(item))),
+    (total, item) => total.add(Money.fromCents(lineNetCents(item))),
     Money.fromCents(0)
   ).cents
+}
+
+// The first line whose typed discount is more than the line now costs.
+export function overDiscountedLine(items: CartItem[]): CartItem | undefined {
+  return items.find((item) => {
+    if (!item.discount) {
+      return false
+    }
+    const lineCents = lineTotalCents(item)
+    const discount = parseDiscount(item.discount.mode, item.discount.input, lineCents)
+    return discount !== null && discount.cents > lineCents
+  })
 }

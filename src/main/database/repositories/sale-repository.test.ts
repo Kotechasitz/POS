@@ -511,6 +511,94 @@ describe('completeSale', () => {
     expect(() => completeSale(client.db, [line], 'CASH', 10.5)).toThrow(SaleValidationError)
   })
 
+  describe('line discounts', () => {
+    function lineFor(priceCents: number, quantity: number, discountCents?: number): SaleLineInput {
+      const product = createProduct(client.db, {
+        barcode: `d-${Math.random()}`,
+        name: `Item ${priceCents}`,
+        priceCents,
+        stock: 10
+      })
+      return {
+        productId: product.id,
+        productName: product.name,
+        unitPriceCents: product.priceCents,
+        quantity,
+        ...(discountCents === undefined ? {} : { discountCents })
+      }
+    }
+
+    it('stores the line discount and a net line total', () => {
+      const sale = completeSale(client.db, [lineFor(15000, 2, 2000)], 'CASH')
+
+      expect(sale.items[0]).toMatchObject({ discountCents: 2000, totalCents: 28000 })
+      expect(sale.totalCents).toBe(28000)
+      const saved = client.db.select().from(saleItems).where(eq(saleItems.saleId, sale.id)).get()
+      expect(saved).toMatchObject({
+        priceCents: 15000,
+        quantity: 2,
+        discountCents: 2000,
+        totalCents: 28000
+      })
+    })
+
+    it('applies line, bill and member discounts in order', () => {
+      const member = createMember(client.db, { phone: '0812345678', name: 'Somchai' })
+
+      // Net subtotal 30000 + 5000 = 35000; bill 3500 -> 31500; member 5% = 1575 -> 29925
+      const sale = completeSale(
+        client.db,
+        [lineFor(15000, 2), lineFor(10000, 1, 5000)],
+        'CASH',
+        3500,
+        member.id
+      )
+
+      expect(sale).toMatchObject({
+        discountCents: 3500,
+        memberDiscountCents: 1575,
+        totalCents: 29925
+      })
+      expect(sale.items.map((item) => [item.discountCents, item.totalCents])).toEqual([
+        [0, 30000],
+        [5000, 5000]
+      ])
+    })
+
+    it('treats a missing line discount as 0', () => {
+      const sale = completeSale(client.db, [lineFor(15000, 2)], 'CASH')
+
+      expect(sale.items[0]).toMatchObject({ discountCents: 0, totalCents: 30000 })
+      const saved = client.db.select().from(saleItems).where(eq(saleItems.saleId, sale.id)).get()
+      expect(saved).toMatchObject({ discountCents: 0, totalCents: 30000 })
+    })
+
+    it('rejects a line discount that is negative, fractional or above the line total and writes nothing', () => {
+      const base = lineFor(15000, 2)
+      const ledgerBefore = ledgerSnapshot()
+
+      for (const invalid of [-1, 0.5, 30001]) {
+        const sell = (): unknown =>
+          completeSale(client.db, [{ ...base, discountCents: invalid }], 'CASH')
+        expect(sell).toThrow(SaleValidationError)
+        expect(sell).toThrow(`Item discount must be between 0 and the line total, got ${invalid}`)
+      }
+
+      expect(client.db.select().from(sales).all()).toHaveLength(0)
+      expect(client.db.select().from(saleItems).all()).toHaveLength(0)
+      expect(ledgerSnapshot()).toEqual(ledgerBefore)
+      const after = client.db.select().from(products).where(eq(products.id, base.productId)).get()
+      expect(after?.stock).toBe(10)
+    })
+
+    it('allows a fully discounted line', () => {
+      const sale = completeSale(client.db, [lineFor(15000, 2, 30000)], 'CASH', 0, null, 0)
+
+      expect(sale).toMatchObject({ totalCents: 0, cashReceivedCents: 0 })
+      expect(sale.items[0]).toMatchObject({ discountCents: 30000, totalCents: 0 })
+    })
+  })
+
   describe('with a member', () => {
     function sodaLine(stock = 10): SaleLineInput {
       const soda = createProduct(client.db, {

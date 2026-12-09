@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { useCartStore } from './cartStore'
+import { useCartStore, lineDiscountCents } from './cartStore'
 import type { SaleLineInput, SaleRecord, PaymentMethod } from '../../../../shared/sale'
 import { toUserMessage } from '../../lib/ipcError'
 
@@ -35,7 +35,8 @@ export function useCompleteSale(): UseCompleteSaleResult {
         productId: item.productId,
         productName: item.name,
         unitPriceCents: item.unitPriceCents,
-        quantity: item.quantity
+        quantity: item.quantity,
+        discountCents: lineDiscountCents(item)
       }))
 
       setCompleting(true)

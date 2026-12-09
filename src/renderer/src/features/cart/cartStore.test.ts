@@ -1,5 +1,14 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { useCartStore, lineTotalCents, cartTotalCents, parseQuantity } from './cartStore'
+import {
+  useCartStore,
+  lineTotalCents,
+  lineDiscountCents,
+  lineNetCents,
+  cartTotalCents,
+  overDiscountedLine,
+  parseDiscount,
+  parseQuantity
+} from './cartStore'
 
 const coke = { id: '1', barcode: '111', name: 'Coke', priceCents: 2000, stock: 5 }
 const water = { id: '2', barcode: '222', name: 'Water', priceCents: 1000, stock: 1 }
@@ -156,5 +165,75 @@ describe('useCartStore', () => {
     const rescanResult = useCartStore.getState().addScannedProduct({ ...water, stock: 1 })
     expect(rescanResult).toEqual({ ok: false, reason: 'out-of-stock' })
     expect(useCartStore.getState().items[0].stock).toBe(1)
+  })
+
+  it('nets line discounts into the cart total', () => {
+    useCartStore.getState().addScannedProduct(coke) // 2000
+    useCartStore.getState().setQuantity('1', 3) // 6000
+    useCartStore.getState().setLineDiscount('1', { mode: 'PERCENT', input: '10' })
+    const [item] = useCartStore.getState().items
+    expect(lineTotalCents(item)).toBe(6000)
+    expect(lineDiscountCents(item)).toBe(600)
+    expect(lineNetCents(item)).toBe(5400)
+    expect(cartTotalCents([item])).toBe(5400)
+  })
+
+  it('clamps a baht discount that no longer fits the line and reports it', () => {
+    useCartStore.getState().addScannedProduct(coke)
+    useCartStore.getState().setQuantity('1', 3)
+    useCartStore.getState().setLineDiscount('1', { mode: 'BAHT', input: '50' })
+    expect(overDiscountedLine(useCartStore.getState().items)).toBeUndefined()
+
+    useCartStore.getState().setQuantity('1', 1) // line 2000, discount 5000
+    const items = useCartStore.getState().items
+    expect(lineDiscountCents(items[0])).toBe(2000)
+    expect(cartTotalCents(items)).toBe(0)
+    expect(overDiscountedLine(items)?.productId).toBe('1')
+  })
+
+  it('recomputes a percent discount when the quantity changes', () => {
+    useCartStore.getState().addScannedProduct(coke)
+    useCartStore.getState().setLineDiscount('1', { mode: 'PERCENT', input: '50' })
+    useCartStore.getState().setQuantity('1', 3)
+    const items = useCartStore.getState().items
+    expect(lineDiscountCents(items[0])).toBe(3000)
+    expect(overDiscountedLine(items)).toBeUndefined()
+  })
+
+  it('counts an unreadable discount as no discount', () => {
+    useCartStore.getState().addScannedProduct(coke)
+    useCartStore.getState().setLineDiscount('1', { mode: 'BAHT', input: 'abc' })
+    const items = useCartStore.getState().items
+    expect(lineDiscountCents(items[0])).toBe(0)
+    expect(cartTotalCents(items)).toBe(2000)
+    expect(overDiscountedLine(items)).toBeUndefined()
+  })
+
+  it('removes the discount with setLineDiscount(null)', () => {
+    useCartStore.getState().addScannedProduct(coke)
+    useCartStore.getState().addScannedProduct(water)
+    useCartStore.getState().setLineDiscount('1', { mode: 'BAHT', input: '5' })
+    useCartStore.getState().setLineDiscount('1', null)
+    const items = useCartStore.getState().items
+    expect(items[0]).not.toHaveProperty('discount')
+    expect(items[1]).not.toHaveProperty('discount')
+    expect(cartTotalCents(items)).toBe(3000)
+  })
+
+  it('keeps the discount when the same product is scanned again', () => {
+    useCartStore.getState().addScannedProduct(coke)
+    useCartStore.getState().setLineDiscount('1', { mode: 'BAHT', input: '5' })
+    useCartStore.getState().addScannedProduct(coke)
+    const [item] = useCartStore.getState().items
+    expect(item.discount).toEqual({ mode: 'BAHT', input: '5' })
+    expect(lineNetCents(item)).toBe(3500)
+  })
+
+  it('parseDiscount reads baht as is and a percent of the given base', () => {
+    expect(parseDiscount('BAHT', '', 6000)?.cents).toBe(0)
+    expect(parseDiscount('BAHT', '12.5', 6000)?.cents).toBe(1250)
+    expect(parseDiscount('PERCENT', '12.5', 1999)?.cents).toBe(250)
+    expect(parseDiscount('PERCENT', '101', 6000)).toBeNull()
+    expect(parseDiscount('BAHT', '-1', 6000)).toBeNull()
   })
 })

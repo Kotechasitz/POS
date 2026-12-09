@@ -1,15 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useCartStore, cartTotalCents, parseQuantity } from './cartStore'
+import {
+  useCartStore,
+  cartTotalCents,
+  lineTotalCents,
+  overDiscountedLine,
+  parseDiscount,
+  parseQuantity
+} from './cartStore'
 import { useBarcodeScan } from './useBarcodeScan'
 import { useCompleteSale } from './useCompleteSale'
 import CartTable from './CartTable'
 import ProductGrid from './ProductGrid'
 import PaymentMethodModal from './PaymentMethodModal'
 import { useHeldCarts, describeHeldCartChange } from './useHeldCarts'
-import type { CartMember, DiscountMode } from '../../../../shared/heldCart'
+import type { CartMember, DiscountMode, HeldDiscount } from '../../../../shared/heldCart'
 import { toUserMessage } from '../../lib/ipcError'
 import HoldCartModal from './HoldCartModal'
 import HeldCartsModal from './HeldCartsModal'
+import LineDiscountModal from './LineDiscountModal'
 import MemberField from './MemberField'
 import { usePrintReceipt } from '../receipt/usePrintReceipt'
 import { useProducts } from '../products/useProducts'
@@ -20,25 +28,13 @@ import { MEMBER_DISCOUNT_PERCENT, memberDiscountCents } from '../../../../shared
 import type { PaymentMethod } from '../../../../shared/sale'
 import type { ProductRecord } from '../../../../shared/product'
 
-// A percent is turned into baht from the given subtotal; only the resulting
-// cents are sent with the sale. Null means the input is not a valid discount.
-function parseDiscount(mode: DiscountMode, input: string, subtotalCents: number): Money | null {
-  if (input.trim().length === 0) {
-    return Money.fromCents(0)
-  }
-  if (mode === 'BAHT') {
-    return Money.parseBaht(input)
-  }
-  const percent = Money.parsePercent(input)
-  return percent === null ? null : Money.fromCents(subtotalCents).percentOf(percent)
-}
-
 function PosPage(): React.JSX.Element {
   const items = useCartStore((state) => state.items)
   const incrementItem = useCartStore((state) => state.incrementItem)
   const decrementItem = useCartStore((state) => state.decrementItem)
   const removeItem = useCartStore((state) => state.removeItem)
   const setQuantity = useCartStore((state) => state.setQuantity)
+  const setLineDiscount = useCartStore((state) => state.setLineDiscount)
   const clear = useCartStore((state) => state.clear)
   const { inputRef, value, setValue, error, handleKeyDown, scan, clearError } = useBarcodeScan()
   const { products } = useProducts()
@@ -85,6 +81,10 @@ function PosPage(): React.JSX.Element {
   const [discountMode, setDiscountMode] = useState<DiscountMode>('BAHT')
   const [discountInput, setDiscountInput] = useState('')
   const [discountError, setDiscountError] = useState<string | null>(null)
+  // The cart line whose item discount dialog is open.
+  const [discountProductId, setDiscountProductId] = useState<string | null>(null)
+  const discountItem = items.find((item) => item.productId === discountProductId)
+  const showDiscountModal = discountItem !== undefined
   const [member, setMember] = useState<CartMember | null>(null)
   // Bumped to remount MemberField, dropping a half-typed phone or name.
   const [memberFieldKey, setMemberFieldKey] = useState(0)
@@ -202,7 +202,13 @@ function PosPage(): React.JSX.Element {
     }
     // The blur above may have just changed the cart, so both sides of the
     // comparison come from the store, not from this render.
-    const freshSubtotalCents = cartTotalCents(useCartStore.getState().items)
+    const freshItems = useCartStore.getState().items
+    const overDiscounted = overDiscountedLine(freshItems)
+    if (overDiscounted) {
+      setDiscountError(`Discount on ${overDiscounted.name} cannot exceed its line total`)
+      return
+    }
+    const freshSubtotalCents = cartTotalCents(freshItems)
     const freshDiscount = parseDiscount(discountMode, discountInput, freshSubtotalCents)
     if (discountInput.trim().length > 0) {
       if (!freshDiscount) {
@@ -253,7 +259,8 @@ function PosPage(): React.JSX.Element {
         completing ||
         showPaymentModal ||
         showHoldModal ||
-        showHeldCartsModal
+        showHeldCartsModal ||
+        showDiscountModal
       ) {
         return
       }
@@ -267,10 +274,12 @@ function PosPage(): React.JSX.Element {
     showPaymentModal,
     showHoldModal,
     showHeldCartsModal,
+    showDiscountModal,
     handleFinishSaleClick
   ])
 
-  const isAnyModalOpen = showPaymentModal || showHoldModal || showHeldCartsModal
+  const isAnyModalOpen =
+    showPaymentModal || showHoldModal || showHeldCartsModal || showDiscountModal
 
   // The scan input is disabled while the payment modal is open, which blurs
   // it; put focus back once every modal is closed so the next scan lands.
@@ -398,10 +407,11 @@ function PosPage(): React.JSX.Element {
           label,
           memberId: member?.id ?? null,
           discount: { mode: discountMode, input: discountInput },
-          items: items.map(({ productId, quantity, unitPriceCents }) => ({
+          items: items.map(({ productId, quantity, unitPriceCents, discount }) => ({
             productId,
             quantity,
-            unitPriceCents
+            unitPriceCents,
+            ...(discount && { discount })
           }))
         })
       } catch (err) {
@@ -419,6 +429,22 @@ function PosPage(): React.JSX.Element {
 
   function handleHoldCancel(): void {
     setShowHoldModal(false)
+  }
+
+  function handleLineDiscountClick(productId: string): void {
+    setDiscountProductId(productId)
+  }
+
+  function handleLineDiscountApply(discount: HeldDiscount | null): void {
+    if (discountProductId) {
+      setLineDiscount(discountProductId, discount)
+    }
+    setDiscountError(null)
+    setDiscountProductId(null)
+  }
+
+  function handleLineDiscountCancel(): void {
+    setDiscountProductId(null)
   }
 
   function handleShowHeldCarts(): void {
@@ -553,6 +579,7 @@ function PosPage(): React.JSX.Element {
             onIncrement={incrementItem}
             onDecrement={decrementItem}
             onRemove={removeItem}
+            onDiscount={handleLineDiscountClick}
             onCommitQuantity={handleCommitQuantity}
             onQuantityDone={handleQuantityDone}
             disabled={showPaymentModal}
@@ -711,6 +738,15 @@ function PosPage(): React.JSX.Element {
           onResume={handleResumeHeldCart}
           onDiscard={handleDiscardHeldCart}
           onClose={handleCloseHeldCarts}
+        />
+      )}
+      {discountItem && (
+        <LineDiscountModal
+          productName={discountItem.name}
+          lineTotalCents={lineTotalCents(discountItem)}
+          discount={discountItem.discount}
+          onApply={handleLineDiscountApply}
+          onCancel={handleLineDiscountCancel}
         />
       )}
     </div>

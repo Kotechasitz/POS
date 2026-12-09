@@ -17,6 +17,7 @@ describe('CartTable', () => {
         onIncrement={vi.fn()}
         onDecrement={vi.fn()}
         onRemove={vi.fn()}
+        onDiscount={vi.fn()}
         onCommitQuantity={vi.fn()}
         onQuantityDone={vi.fn()}
       />
@@ -31,6 +32,7 @@ describe('CartTable', () => {
         onIncrement={vi.fn()}
         onDecrement={vi.fn()}
         onRemove={vi.fn()}
+        onDiscount={vi.fn()}
         onCommitQuantity={vi.fn()}
         onQuantityDone={vi.fn()}
       />
@@ -56,6 +58,7 @@ describe('CartTable', () => {
         onIncrement={onIncrement}
         onDecrement={onDecrement}
         onRemove={vi.fn()}
+        onDiscount={vi.fn()}
         onCommitQuantity={vi.fn()}
         onQuantityDone={vi.fn()}
       />
@@ -75,6 +78,7 @@ describe('CartTable', () => {
         onIncrement={vi.fn()}
         onDecrement={vi.fn()}
         onRemove={vi.fn()}
+        onDiscount={vi.fn()}
         onCommitQuantity={vi.fn()}
         onQuantityDone={vi.fn()}
       />
@@ -89,6 +93,7 @@ describe('CartTable', () => {
         onIncrement={vi.fn()}
         onDecrement={vi.fn()}
         onRemove={vi.fn()}
+        onDiscount={vi.fn()}
         onCommitQuantity={vi.fn()}
         onQuantityDone={vi.fn()}
       />
@@ -105,6 +110,7 @@ describe('CartTable', () => {
         onIncrement={vi.fn()}
         onDecrement={vi.fn()}
         onRemove={onRemove}
+        onDiscount={vi.fn()}
         onCommitQuantity={vi.fn()}
         onQuantityDone={vi.fn()}
       />
@@ -124,6 +130,7 @@ describe('CartTable', () => {
         onIncrement={vi.fn()}
         onDecrement={vi.fn()}
         onRemove={vi.fn()}
+        onDiscount={vi.fn()}
         onCommitQuantity={onCommitQuantity}
         onQuantityDone={onQuantityDone}
       />
@@ -143,6 +150,7 @@ describe('CartTable', () => {
         onIncrement={vi.fn()}
         onDecrement={vi.fn()}
         onRemove={vi.fn()}
+        onDiscount={vi.fn()}
         onCommitQuantity={vi.fn()}
         onQuantityDone={vi.fn()}
         disabled
@@ -153,5 +161,63 @@ describe('CartTable', () => {
     expect(screen.getByLabelText('Decrease quantity of Coke')).toBeDisabled()
     expect(screen.getAllByRole('button', { name: 'Remove' })[0]).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Edit quantity of Coke' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Discount Coke' })).toBeDisabled()
+  })
+
+  it('calls onDiscount with the product id when the line’s Discount is clicked', async () => {
+    const user = userEvent.setup()
+    const onDiscount = vi.fn()
+    render(
+      <CartTable
+        items={items}
+        onIncrement={vi.fn()}
+        onDecrement={vi.fn()}
+        onRemove={vi.fn()}
+        onDiscount={onDiscount}
+        onCommitQuantity={vi.fn()}
+        onQuantityDone={vi.fn()}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Discount Water' }))
+    expect(onDiscount).toHaveBeenCalledWith('2')
+  })
+
+  it('shows a line’s discount under it and keeps the line total before the discount', () => {
+    render(
+      <CartTable
+        items={[{ ...items[0], discount: { mode: 'BAHT', input: '5' } }, items[1]]}
+        onIncrement={vi.fn()}
+        onDecrement={vi.fn()}
+        onRemove={vi.fn()}
+        onDiscount={vi.fn()}
+        onCommitQuantity={vi.fn()}
+        onQuantityDone={vi.fn()}
+      />
+    )
+
+    expect(screen.getByRole('cell', { name: 'Discount −฿5.00' })).toBeInTheDocument()
+    expect(screen.getByRole('cell', { name: '฿20.00' })).toBeInTheDocument()
+    expect(screen.getByText('฿40.00')).toBeInTheDocument()
+    expect(screen.getAllByText(/^Discount −/)).toHaveLength(1)
+  })
+
+  it.each([
+    ['no discount', undefined],
+    ['a zero discount', { mode: 'BAHT' as const, input: '0' }]
+  ])('shows no discount line for %s', (_label, discount) => {
+    render(
+      <CartTable
+        items={[{ ...items[0], discount }]}
+        onIncrement={vi.fn()}
+        onDecrement={vi.fn()}
+        onRemove={vi.fn()}
+        onDiscount={vi.fn()}
+        onCommitQuantity={vi.fn()}
+        onQuantityDone={vi.fn()}
+      />
+    )
+
+    expect(screen.queryByText(/^Discount −/)).not.toBeInTheDocument()
   })
 })

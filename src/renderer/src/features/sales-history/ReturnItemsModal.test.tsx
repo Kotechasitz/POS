@@ -14,6 +14,7 @@ function line(overrides: Partial<SaleItemRecord>): SaleItemRecord {
     productName: 'Product',
     priceCents: 1000,
     quantity: 1,
+    discountCents: 0,
     totalCents: 1000,
     ...overrides
   }
@@ -118,6 +119,43 @@ describe('ReturnItemsModal', () => {
     expect(screen.getByText('Items value: ฿120.00')).toBeInTheDocument()
     expect(screen.getByText('Discount share: −฿11.70')).toBeInTheDocument()
     expect(screen.getByText('Refund: ฿108.30')).toBeInTheDocument()
+  })
+
+  it('shows a line’s own discount and refunds what that line cost', async () => {
+    const user = userEvent.setup()
+    const discountedSale: SaleRecord = {
+      ...sale,
+      totalCents: 35000,
+      discountCents: 0,
+      memberId: null,
+      memberDiscountCents: 0,
+      items: [
+        line({
+          id: 'item-food',
+          productName: 'Cat Food A 1kg',
+          priceCents: 15000,
+          quantity: 2,
+          totalCents: 30000
+        }),
+        line({
+          id: 'item-toy',
+          productName: 'Cat toy',
+          priceCents: 10000,
+          quantity: 1,
+          discountCents: 5000,
+          totalCents: 5000
+        })
+      ]
+    }
+    render(<ReturnItemsModal sale={discountedSale} onReturned={vi.fn()} onCancel={vi.fn()} />)
+    const [foodRow, toyRow] = rows()
+    expect(within(toyRow).getByText('Discount −฿50.00')).toBeInTheDocument()
+    expect(within(foodRow).queryByText(/Discount/)).not.toBeInTheDocument()
+
+    await setReturnNow(user, toyRow, '1')
+
+    expect(screen.getByText('Items value: ฿50.00')).toBeInTheDocument()
+    expect(screen.getByText('Refund: ฿50.00')).toBeInTheDocument()
   })
 
   it('counts earlier returns, so returning the rest refunds exactly what is left of the bill', async () => {

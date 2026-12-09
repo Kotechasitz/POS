@@ -66,8 +66,8 @@ describe('refundForReturn', () => {
 describe('refundForLines', () => {
   // Subtotal 20000, bill total 18050 after the bill discount.
   const items = [
-    { id: 'a', priceCents: 6000, totalCents: 12000 },
-    { id: 'b', priceCents: 4000, totalCents: 8000 }
+    { id: 'a', quantity: 2, totalCents: 12000 },
+    { id: 'b', quantity: 2, totalCents: 8000 }
   ]
 
   it('works out gross and refund for a first return (spec example)', () => {
@@ -100,5 +100,34 @@ describe('refundForLines', () => {
         [{ saleItemId: 'unknown', quantity: 3 }]
       )
     ).toEqual({ grossThisReturnCents: 0, refundCents: 0 })
+  })
+
+  const bill = (
+    returnedBefore: { saleItemId: string; quantity: number }[],
+    refunded: number
+  ): Parameters<typeof refundForLines>[0] => ({
+    totalCents: 28000,
+    items: [{ id: 'x', quantity: 3, totalCents: 28000 }],
+    returnedBefore,
+    refundedBeforeCents: refunded
+  })
+  const one = [{ saleItemId: 'x', quantity: 1 }]
+
+  it('splits a discounted line across its units without losing a satang', () => {
+    expect(refundForLines(bill([], 0), one).refundCents).toBe(9333)
+    expect(refundForLines(bill(one, 9333), one).refundCents).toBe(9334)
+    // The renderer sends each earlier return as its own row.
+    expect(refundForLines(bill([...one, ...one], 18667), one).refundCents).toBe(9333)
+  })
+
+  it('refunds what a discounted line cost, then takes the bill discount share', () => {
+    const items = [
+      { id: 'food', quantity: 2, totalCents: 30000 },
+      { id: 'toy', quantity: 1, totalCents: 5000 }
+    ]
+    const toy = [{ saleItemId: 'toy', quantity: 1 }]
+    const base = { items, returnedBefore: [], refundedBeforeCents: 0 }
+    expect(refundForLines({ ...base, totalCents: 35000 }, toy).refundCents).toBe(5000)
+    expect(refundForLines({ ...base, totalCents: 31500 }, toy).refundCents).toBe(4500)
   })
 })

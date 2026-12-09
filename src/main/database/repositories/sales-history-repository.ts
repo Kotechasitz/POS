@@ -34,6 +34,8 @@ export function listSales(db: BetterSQLite3Database): SaleListItem[] {
       billNumber: sales.billNumber,
       totalCents: sales.totalCents,
       discountCents: sales.discountCents,
+      // One row per bill line: returns and refunds are joined already summed.
+      lineDiscountCents: sql<number>`COALESCE(SUM(${saleItems.discountCents}), 0)`,
       memberDiscountCents: sales.memberDiscountCents,
       memberName: members.name,
       memberPhone: members.phone,

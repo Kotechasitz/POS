@@ -157,7 +157,14 @@ function ReturnItemsModal({
             <tbody>
               {rows.map(({ item, alreadyReturned, remaining, error: rowError }) => (
                 <tr key={item.id}>
-                  <td>{item.productName}</td>
+                  <td>
+                    {item.productName}
+                    {item.discountCents > 0 && (
+                      <div className="sale-detail-meta">
+                        {`Discount −${Money.fromCents(item.discountCents).format()}`}
+                      </div>
+                    )}
+                  </td>
                   <td className="cell-stock">{item.quantity}</td>
                   <td className="cell-stock">{alreadyReturned}</td>
                   <td className="cell-stock">

@@ -59,32 +59,48 @@ export function refundForReturn(args: {
   return refundSoFar - refundedBeforeCents
 }
 
-function sumCents(amounts: [priceCents: number, quantity: number][]): number {
-  return amounts.reduce(
-    (sum, [priceCents, quantity]) => sum.add(Money.fromCents(priceCents).multiply(quantity)),
-    Money.fromCents(0)
-  ).cents
+type ReturnedRow = { saleItemId: string; quantity: number }
+
+function quantitiesById(rows: ReturnedRow[]): Map<string, number> {
+  const totals = new Map<string, number>()
+  rows.forEach((row) =>
+    totals.set(row.saleItemId, (totals.get(row.saleItemId) ?? 0) + row.quantity)
+  )
+  return totals
 }
 
-// Builds refundForReturn's inputs from a bill and the lines being returned. A saleItemId
-// that is not on the bill counts as 0.
+// Builds refundForReturn's inputs from a bill and the lines being returned. A line's totalCents
+// is after its own discount, so n of its units are worth totalCents × n ÷ quantity, rounded half
+// up. It is always worked out on the running count, so returning every unit adds up to
+// totalCents exactly. A saleItemId that is not on the bill counts as 0.
 export function refundForLines(
   bill: {
     totalCents: number
-    items: { id: string; priceCents: number; totalCents: number }[]
-    returnedBefore: { saleItemId: string; quantity: number }[]
+    items: { id: string; quantity: number; totalCents: number }[]
+    returnedBefore: ReturnedRow[]
     refundedBeforeCents: number
   },
-  lines: { saleItemId: string; quantity: number }[]
+  lines: ReturnedRow[]
 ): { grossThisReturnCents: number; refundCents: number } {
-  const priceCentsById = new Map(bill.items.map((item) => [item.id, item.priceCents]))
-  const grossOf = (rows: { saleItemId: string; quantity: number }[]): number =>
-    sumCents(rows.map((row) => [priceCentsById.get(row.saleItemId) ?? 0, row.quantity]))
-  const grossThisReturnCents = grossOf(lines)
+  const before = quantitiesById(bill.returnedBefore)
+  const now = quantitiesById(lines)
+  const worth = (item: { quantity: number; totalCents: number }, units: number): number =>
+    Math.floor((2 * item.totalCents * units + item.quantity) / (2 * item.quantity))
+  let grossReturnedBeforeCents = 0
+  let grossThisReturnCents = 0
+  for (const item of bill.items) {
+    const returnedBefore = before.get(item.id) ?? 0
+    const valueBefore = worth(item, returnedBefore)
+    grossReturnedBeforeCents += valueBefore
+    grossThisReturnCents += worth(item, returnedBefore + (now.get(item.id) ?? 0)) - valueBefore
+  }
   const refundCents = refundForReturn({
     billTotalCents: bill.totalCents,
-    subtotalCents: sumCents(bill.items.map((item) => [item.totalCents, 1])),
-    grossReturnedBeforeCents: grossOf(bill.returnedBefore),
+    subtotalCents: bill.items.reduce(
+      (sum, item) => sum.add(Money.fromCents(item.totalCents)),
+      Money.fromCents(0)
+    ).cents,
+    grossReturnedBeforeCents,
     grossThisReturnCents,
     refundedBeforeCents: bill.refundedBeforeCents
   })

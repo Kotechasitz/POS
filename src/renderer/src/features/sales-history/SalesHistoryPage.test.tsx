@@ -11,6 +11,7 @@ const list: SaleListItem[] = [
     billNumber: 1,
     totalCents: 4000,
     discountCents: 0,
+    lineDiscountCents: 0,
     memberDiscountCents: 0,
     memberName: null,
     memberPhone: null,
@@ -28,6 +29,7 @@ const voidedList: SaleListItem = {
   billNumber: 2,
   totalCents: 1000,
   discountCents: 0,
+  lineDiscountCents: 0,
   memberDiscountCents: 0,
   memberName: null,
   memberPhone: null,
@@ -58,6 +60,7 @@ const detail: SaleRecord = {
       productName: 'Coke',
       priceCents: 2000,
       quantity: 2,
+      discountCents: 0,
       totalCents: 4000
     }
   ]
@@ -205,6 +208,7 @@ describe('SalesHistoryPage', () => {
       billNumber: 3,
       totalCents: 500,
       discountCents: 0,
+      lineDiscountCents: 0,
       memberDiscountCents: 0,
       memberName: null,
       memberPhone: null,
@@ -244,6 +248,7 @@ describe('SalesHistoryPage', () => {
       billNumber: 4,
       totalCents: 700,
       discountCents: 0,
+      lineDiscountCents: 0,
       memberDiscountCents: 0,
       memberName: null,
       memberPhone: null,
@@ -409,6 +414,37 @@ describe('SalesHistoryPage', () => {
     )
     expect(within(memberRow).getAllByRole('cell')[discountIndex]).toHaveTextContent('−฿3.75')
     expect(within(memberOnlyRow).getAllByRole('cell')[discountIndex]).toHaveTextContent('−฿0.50')
+  })
+
+  it('adds line discounts into the Discount column', async () => {
+    const allThree: SaleListItem = {
+      ...voidedList,
+      status: 'COMPLETED',
+      lineDiscountCents: 5000,
+      discountCents: 1000,
+      memberDiscountCents: 500
+    }
+    const lineOnly: SaleListItem = {
+      ...voidedList,
+      id: 'sale-3',
+      billNumber: 3,
+      status: 'COMPLETED',
+      lineDiscountCents: 5000
+    }
+    ;(window.api.salesHistory.list as ReturnType<typeof vi.fn>).mockResolvedValue([
+      list[0],
+      allThree,
+      lineOnly
+    ])
+    render(<SalesHistoryPage />)
+    await waitFor(() => expect(screen.getByText('#3')).toBeInTheDocument())
+
+    const headers = screen.getAllByRole('columnheader').map((th) => th.textContent)
+    const discountIndex = headers.indexOf('Discount')
+    const [plainRow, allThreeRow, lineOnlyRow] = screen.getAllByRole('row').slice(1)
+    expect(within(plainRow).getAllByRole('cell')[discountIndex]).toHaveTextContent('—')
+    expect(within(allThreeRow).getAllByRole('cell')[discountIndex]).toHaveTextContent('−฿65.00')
+    expect(within(lineOnlyRow).getAllByRole('cell')[discountIndex]).toHaveTextContent('−฿50.00')
   })
 
   it('passes each sale’s discountCents through to the CSV export', async () => {

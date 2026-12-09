@@ -250,6 +250,7 @@ describe('PosPage', () => {
           productName: 'Coke',
           priceCents: 2000,
           quantity: 2,
+          discountCents: 0,
           totalCents: 4000
         }
       ]
@@ -269,7 +270,9 @@ describe('PosPage', () => {
     await payCashExact(user)
 
     expect(window.api.sales.complete).toHaveBeenCalledWith(
-      [{ productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 2 }],
+      [
+        { productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 2, discountCents: 0 }
+      ],
       'CASH',
       0,
       null,
@@ -794,7 +797,9 @@ describe('PosPage', () => {
     await payCashExact(user)
 
     expect(window.api.sales.complete).toHaveBeenCalledWith(
-      [{ productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 1 }],
+      [
+        { productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 1, discountCents: 0 }
+      ],
       'CASH',
       500,
       null,
@@ -821,6 +826,7 @@ describe('PosPage', () => {
     expect(screen.getByLabelText('Increase quantity of Coke')).toBeDisabled()
     expect(screen.getByLabelText('Decrease quantity of Coke')).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Remove' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Discount Coke' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Clear Cart' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Hold' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Held Carts (0)' })).toBeDisabled()
@@ -1548,7 +1554,9 @@ describe('PosPage typed quantity', () => {
 
     // 50% of the new ฿20.00 subtotal, not of the ฿60.00 before the edit.
     expect(window.api.sales.complete).toHaveBeenCalledWith(
-      [{ productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 1 }],
+      [
+        { productId: '1', productName: 'Coke', unitPriceCents: 2000, quantity: 1, discountCents: 0 }
+      ],
       'QR',
       1000,
       null,
@@ -1702,7 +1710,7 @@ describe('PosPage percent discount', () => {
     await payCashExact(user)
 
     expect(window.api.sales.complete).toHaveBeenCalledWith(
-      [{ productId: 'o', productName: 'Odd', unitPriceCents: 1999, quantity: 1 }],
+      [{ productId: 'o', productName: 'Odd', unitPriceCents: 1999, quantity: 1, discountCents: 0 }],
       'CASH',
       Money.fromCents(1999).percentOf(12.5).cents,
       null,
@@ -2069,7 +2077,15 @@ describe('PosPage member', () => {
     await payCashExact(user)
 
     expect(window.api.sales.complete).toHaveBeenCalledWith(
-      [{ productId: 'r', productName: 'Rice', unitPriceCents: 10000, quantity: 1 }],
+      [
+        {
+          productId: 'r',
+          productName: 'Rice',
+          unitPriceCents: 10000,
+          quantity: 1,
+          discountCents: 0
+        }
+      ],
       'CASH',
       1000,
       'm-1',
@@ -2202,7 +2218,15 @@ describe('PosPage member', () => {
     await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
     await payCashExact(user)
     expect(window.api.sales.complete).toHaveBeenCalledWith(
-      [{ productId: 'r', productName: 'Rice', unitPriceCents: 10000, quantity: 1 }],
+      [
+        {
+          productId: 'r',
+          productName: 'Rice',
+          unitPriceCents: 10000,
+          quantity: 1,
+          discountCents: 0
+        }
+      ],
       'CASH',
       0,
       'm-1',
@@ -2534,5 +2558,297 @@ describe('PosPage receipt printing', () => {
     await user.click(await screen.findByRole('button', { name: 'Print Receipt' }))
 
     expect(print).toHaveBeenLastCalledWith('sale-43', false)
+  })
+})
+
+describe('PosPage line discount', () => {
+  const rice: ProductRecord = { ...coke, id: 'r', barcode: '555', name: 'Rice', priceCents: 10000 }
+  const byBarcode: Record<string, ProductRecord> = { '111': coke, '555': rice }
+  const somchai: MemberRecord = {
+    id: 'm-1',
+    phone: '0812345678',
+    name: 'Somchai',
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z'
+  }
+  const completedSale: SaleRecord = {
+    id: 'sale-1',
+    billNumber: 1,
+    totalCents: 0,
+    status: 'COMPLETED',
+    paymentMethod: 'QR',
+    discountCents: 0,
+    memberId: null,
+    memberDiscountCents: 0,
+    cashReceivedCents: null,
+    createdAt: '2026-12-08T00:00:00.000Z',
+    items: []
+  }
+
+  beforeEach(() => {
+    useCartStore.setState({ items: [] })
+    window.api = {
+      dbHealth: vi.fn(),
+      heldCarts: fakeHeldCarts([{ id: somchai.id, name: somchai.name, phone: somchai.phone }]),
+      products: {
+        list: vi.fn().mockResolvedValue([coke, rice]),
+        create: vi.fn(),
+        update: vi.fn(),
+        getByBarcode: vi.fn((barcode: string) => Promise.resolve(byBarcode[barcode] ?? null))
+      },
+      categories: {
+        list: vi.fn().mockResolvedValue([]),
+        create: vi.fn(),
+        update: vi.fn(),
+        delete: vi.fn()
+      },
+      sales: {
+        complete: vi.fn().mockResolvedValue(completedSale)
+      },
+      members: {
+        findByPhone: vi.fn().mockResolvedValue(somchai),
+        create: vi.fn(),
+        update: vi.fn(),
+        list: vi.fn()
+      }
+    } as unknown as Window['api']
+  })
+
+  async function renderAndScan(...barcodes: string[]): Promise<ReturnType<typeof userEvent.setup>> {
+    const user = userEvent.setup()
+    render(<PosPage />)
+    for (const [index, barcode] of barcodes.entries()) {
+      await user.keyboard(`${barcode}{Enter}`)
+      await waitFor(() => expect(useCartStore.getState().items).toHaveLength(index + 1))
+    }
+    return user
+  }
+
+  async function setLineDiscount(
+    user: ReturnType<typeof userEvent.setup>,
+    name: string,
+    input: string,
+    mode: 'BAHT' | 'PERCENT' = 'BAHT'
+  ): Promise<void> {
+    await user.click(screen.getByRole('button', { name: `Discount ${name}` }))
+    const dialog = await screen.findByRole('dialog', { name: `Item discount — ${name}` })
+    if (mode === 'PERCENT') {
+      await user.click(within(dialog).getByRole('button', { name: 'Item discount in percent' }))
+    }
+    const field = within(dialog).getByRole('textbox')
+    await user.clear(field)
+    await user.type(field, input)
+    await user.click(within(dialog).getByRole('button', { name: 'Apply' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  }
+
+  async function setQuantity(
+    user: ReturnType<typeof userEvent.setup>,
+    name: string,
+    quantity: string
+  ): Promise<void> {
+    await user.click(screen.getByRole('button', { name: `Edit quantity of ${name}` }))
+    await user.keyboard(`${quantity}{Enter}`)
+  }
+
+  it('applies a line discount to the subtotal, bill percent and member preview', async () => {
+    const user = await renderAndScan('555')
+    await user.type(screen.getByLabelText('Member phone'), '081-234-5678{Enter}')
+    await screen.findByText('Somchai (0812345678)')
+    await user.click(screen.getByRole('button', { name: 'Discount in percent' }))
+    await user.type(screen.getByLabelText('Discount (%)'), '10')
+    // 10% of ฿100.00, then 5% of ฿90.00
+    expect(screen.getByLabelText('Discount amount')).toHaveTextContent('−฿10.00')
+    expect(screen.getByLabelText('Member discount')).toHaveTextContent('−฿4.50')
+
+    await setLineDiscount(user, 'Rice', '20')
+
+    // ฿100.00 − ฿20.00 = ฿80.00; 10% = ฿8.00; 5% of ฿72.00 = ฿3.60
+    expect(screen.getByText('Discount −฿20.00')).toBeInTheDocument()
+    expect(screen.getByLabelText('Subtotal')).toHaveTextContent('฿80.00')
+    expect(screen.getByLabelText('Discount amount')).toHaveTextContent('−฿8.00')
+    expect(screen.getByLabelText('Member discount')).toHaveTextContent('−฿3.60')
+    expect(screen.getByLabelText('Cart total')).toHaveTextContent('฿68.40')
+
+    await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
+    await user.click(await screen.findByRole('button', { name: 'QR' }))
+
+    expect(window.api.sales.complete).toHaveBeenCalledWith(
+      [
+        {
+          productId: 'r',
+          productName: 'Rice',
+          unitPriceCents: 10000,
+          quantity: 1,
+          discountCents: 2000
+        }
+      ],
+      'QR',
+      800,
+      'm-1',
+      null
+    )
+  })
+
+  it('caps the bill discount at the subtotal after line discounts', async () => {
+    const user = await renderAndScan('555')
+    await setLineDiscount(user, 'Rice', '20')
+    await user.type(screen.getByLabelText('Discount (Baht)'), '90')
+
+    await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Discount cannot exceed the subtotal')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    await user.clear(screen.getByLabelText('Discount (Baht)'))
+    await user.type(screen.getByLabelText('Discount (Baht)'), '80')
+    await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByLabelText('Cart total')).toHaveTextContent('฿0.00')
+  })
+
+  it('removes a line discount from the dialog', async () => {
+    const user = await renderAndScan('111')
+    await setLineDiscount(user, 'Coke', '5')
+    expect(screen.getByLabelText('Cart total')).toHaveTextContent('฿15.00')
+
+    await user.click(screen.getByRole('button', { name: 'Discount Coke' }))
+    await user.click(await screen.findByRole('button', { name: 'Remove discount' }))
+
+    expect(screen.queryByText(/^Discount −/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Cart total')).toHaveTextContent('฿20.00')
+    expect(useCartStore.getState().items[0]).not.toHaveProperty('discount')
+  })
+
+  it('blocks finishing while a line discount exceeds its line and clears the error once fixed', async () => {
+    const user = await renderAndScan('111')
+    await setQuantity(user, 'Coke', '3')
+    await setLineDiscount(user, 'Coke', '50')
+    await setQuantity(user, 'Coke', '1')
+
+    // The ฿50.00 discount is shown as no more than the ฿20.00 line.
+    expect(screen.getByText('Discount −฿20.00')).toBeInTheDocument()
+    expect(screen.getByLabelText('Cart total')).toHaveTextContent('฿0.00')
+
+    await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Discount on Coke cannot exceed its line total'
+    )
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    await user.keyboard('{F12}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Discount on Coke cannot exceed its line total'
+    )
+
+    await setLineDiscount(user, 'Coke', '20')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+    await user.keyboard('{F12}')
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('checks the line discount against a quantity typed but not yet saved', async () => {
+    const user = await renderAndScan('111')
+    await setQuantity(user, 'Coke', '3')
+    await setLineDiscount(user, 'Coke', '50')
+
+    await user.click(screen.getByRole('button', { name: 'Edit quantity of Coke' }))
+    await user.keyboard('1')
+    await user.keyboard('{F12}')
+
+    expect(useCartStore.getState().items[0].quantity).toBe(1)
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Discount on Coke cannot exceed its line total'
+    )
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('ignores F12 while the item discount dialog is open', async () => {
+    const user = await renderAndScan('111')
+    await user.click(screen.getByRole('button', { name: 'Discount Coke' }))
+    await screen.findByRole('dialog')
+
+    await user.keyboard('{F12}')
+
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Cash' })).not.toBeInTheDocument()
+  })
+
+  it('keeps typed keys in the dialog and returns focus to the scan field when it closes', async () => {
+    const user = await renderAndScan('111')
+    await user.click(screen.getByRole('button', { name: 'Discount Coke' }))
+    const dialog = await screen.findByRole('dialog')
+
+    await user.keyboard('5')
+    expect(within(dialog).getByRole('textbox')).toHaveValue('5')
+    expect(screen.getByLabelText('Barcode')).toHaveValue('')
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(document.activeElement).toBe(screen.getByLabelText('Barcode'))
+    expect(screen.queryByText(/^Discount −/)).not.toBeInTheDocument()
+
+    await setLineDiscount(user, 'Coke', '5')
+    expect(document.activeElement).toBe(screen.getByLabelText('Barcode'))
+  })
+
+  it('holds each line’s discount and restores it on resume', async () => {
+    const user = await renderAndScan('111', '555')
+    await setLineDiscount(user, 'Coke', '10', 'PERCENT')
+
+    await user.click(screen.getByRole('button', { name: 'Hold' }))
+    await screen.findByRole('dialog')
+    await user.click(screen.getByRole('button', { name: 'Hold' }))
+    await waitFor(() => expect(screen.getByText('Cart is empty')).toBeInTheDocument())
+
+    const [input] = (window.api.heldCarts.hold as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      HoldCartInput
+    ]
+    expect(input.items).toEqual([
+      {
+        productId: '1',
+        quantity: 1,
+        unitPriceCents: 2000,
+        discount: { mode: 'PERCENT', input: '10' }
+      },
+      { productId: 'r', quantity: 1, unitPriceCents: 10000 }
+    ])
+    expect(input.items[1]).not.toHaveProperty('discount')
+
+    await user.click(screen.getByRole('button', { name: 'Held Carts (1)' }))
+    await user.click(await screen.findByRole('button', { name: 'Resume' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    expect(screen.getByText('Discount −฿2.00')).toBeInTheDocument()
+    expect(screen.getByLabelText('Cart total')).toHaveTextContent('฿118.00')
+  })
+
+  it('blocks finishing a resumed cart whose price fell below its baht discount', async () => {
+    window.api.heldCarts = fakeHeldCarts([], [fakeHeldCart('held-a', 'Table 1', [cokeLine])])
+    heldCartsApi().resume.mockResolvedValueOnce({
+      status: 'RESUMED',
+      items: [
+        { ...cokeLine, unitPriceCents: 1000, quantity: 1, discount: { mode: 'BAHT', input: '15' } }
+      ],
+      discount: { mode: 'BAHT', input: '' },
+      member: null,
+      changes: [{ type: 'REPRICED', productName: 'Coke', fromCents: 2000, toCents: 1000 }]
+    })
+    const user = userEvent.setup()
+    render(<PosPage />)
+
+    await user.click(await screen.findByRole('button', { name: 'Held Carts (1)' }))
+    await user.click(await screen.findByRole('button', { name: 'Resume' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.getByLabelText('Cart total')).toHaveTextContent('฿0.00')
+
+    await user.click(screen.getByRole('button', { name: 'Finish Sale' }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Discount on Coke cannot exceed its line total'
+    )
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(window.api.sales.complete).not.toHaveBeenCalled()
   })
 })

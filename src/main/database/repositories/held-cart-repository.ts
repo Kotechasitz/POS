@@ -7,6 +7,7 @@ import {
   type DiscountMode,
   type HeldCartChange,
   type HeldCartLine,
+  type HeldDiscount,
   type HeldCartSummary,
   type HoldCartInput,
   type ResumeHeldCartResult,
@@ -36,6 +37,14 @@ export class HeldCartNotFoundError extends Error {
   }
 }
 
+function isHeldDiscount(value: unknown): value is HeldDiscount {
+  return (
+    isObject(value) &&
+    DISCOUNT_MODES.includes(value.mode as DiscountMode) &&
+    typeof value.input === 'string'
+  )
+}
+
 // The input comes straight from the renderer, so every field is checked before it is used.
 function validateInput(input: unknown): HoldCartInput {
   if (!isObject(input)) {
@@ -48,11 +57,7 @@ function validateInput(input: unknown): HoldCartInput {
   if (memberId !== null && (typeof memberId !== 'string' || memberId.trim().length === 0)) {
     throw new HeldCartValidationError(`Invalid member id: ${String(memberId)}`)
   }
-  if (
-    !isObject(discount) ||
-    !DISCOUNT_MODES.includes(discount.mode as DiscountMode) ||
-    typeof discount.input !== 'string'
-  ) {
+  if (!isHeldDiscount(discount)) {
     throw new HeldCartValidationError('Invalid held cart discount')
   }
   if (!Array.isArray(items) || items.length === 0) {
@@ -78,12 +83,21 @@ function validateInput(input: unknown): HoldCartInput {
       throw new HeldCartValidationError(`Product ${productId} appears twice in the held cart`)
     }
     seen.add(productId)
-    return { productId, quantity: quantity as number, unitPriceCents: unitPriceCents as number }
+    const { discount: lineDiscount } = line
+    if (lineDiscount !== undefined && !isHeldDiscount(lineDiscount)) {
+      throw new HeldCartValidationError('Invalid held cart line discount')
+    }
+    return {
+      productId,
+      quantity: quantity as number,
+      unitPriceCents: unitPriceCents as number,
+      ...(lineDiscount && { discount: { mode: lineDiscount.mode, input: lineDiscount.input } })
+    }
   })
   return {
     label: label.trim(),
     memberId,
-    discount: { mode: discount.mode as DiscountMode, input: discount.input },
+    discount: { mode: discount.mode, input: discount.input },
     items: lines
   }
 }
@@ -188,7 +202,8 @@ export function resumeHeldCart(db: BetterSQLite3Database, id: string): ResumeHel
         name: product.name,
         unitPriceCents: product.priceCents,
         stock: product.stock,
-        quantity
+        quantity,
+        ...(line.discount && { discount: line.discount })
       })
     }
 

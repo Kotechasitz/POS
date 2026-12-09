@@ -18,6 +18,8 @@ export interface HeldCartLine {
   productId: string
   quantity: number
   unitPriceCents: number
+  // Absent on lines without an item discount and on carts held before item discounts existed.
+  discount?: HeldDiscount
 }
 
 export interface HoldCartInput {
@@ -43,6 +45,7 @@ export interface ResumedCartItem {
   unitPriceCents: number
   stock: number
   quantity: number
+  discount?: HeldDiscount
 }
 
 export type HeldCartChange =

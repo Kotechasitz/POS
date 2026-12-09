@@ -59,7 +59,18 @@ export function registerSalesHistoryHandlers(db: BetterSQLite3Database): void {
           date.toLocaleDateString(),
           date.toLocaleTimeString(),
           sale.paymentMethod,
-          sale.items.map((line) => `${line.quantity}x ${line.productName}`).join('; '),
+          sale.items
+            .map(
+              (line) =>
+                `${line.quantity}x ${line.productName}` +
+                (line.discountCents > 0
+                  ? ` (-${Money.fromCents(line.discountCents).format()})`
+                  : '')
+            )
+            .join('; '),
+          sale.items
+            .reduce((sum, line) => sum.add(Money.fromCents(line.discountCents)), Money.fromCents(0))
+            .format(),
           Money.fromCents(sale.totalCents)
             .add(Money.fromCents(sale.discountCents))
             .add(Money.fromCents(sale.memberDiscountCents))
@@ -83,6 +94,7 @@ export function registerSalesHistoryHandlers(db: BetterSQLite3Database): void {
           'Time',
           'Payment Method',
           'Items',
+          'Item Discount',
           'Subtotal',
           'Discount',
           'Member Discount',

@@ -6,7 +6,9 @@ export interface ReceiptLine {
   name: string
   quantity: number
   unitPriceCents: number
+  // Before the line's own discount; discountCents is shown under it.
   lineTotalCents: number
+  discountCents: number
 }
 
 export interface ReceiptData {
@@ -33,19 +35,22 @@ export const SAMPLE_RECEIPT_DATA: ReceiptData = {
       name: 'อาหารแมวชนิดเม็ด สูตรแมวโตเต็มวัย รสปลาทูน่าและแซลมอน ขนาด 1.5 กิโลกรัม',
       quantity: 2,
       unitPriceCents: 35000,
-      lineTotalCents: 70000
+      lineTotalCents: 70000,
+      discountCents: 0
     },
     {
       name: 'ทรายแมวเต้าหู้ กลิ่นชาเขียว 6 ลิตร',
       quantity: 1,
       unitPriceCents: 18900,
-      lineTotalCents: 18900
+      lineTotalCents: 18900,
+      discountCents: 0
     },
     {
       name: 'ขนมแมวเลีย รสไก่ผสมตับ (แพ็ค 4 ซอง)',
       quantity: 3,
       unitPriceCents: 4500,
-      lineTotalCents: 13500
+      lineTotalCents: 13500,
+      discountCents: 0
     }
   ],
   subtotalCents: 102400,
@@ -103,7 +108,8 @@ export function toReceiptData(sale: SaleRecord, copy: boolean): ReceiptData {
       name: item.productName,
       quantity: item.quantity,
       unitPriceCents: item.priceCents,
-      lineTotalCents: item.totalCents
+      lineTotalCents: Money.fromCents(item.priceCents).multiply(item.quantity).cents,
+      discountCents: item.discountCents
     })),
     subtotalCents: Money.fromCents(sale.totalCents)
       .add(Money.fromCents(sale.discountCents))
@@ -145,13 +151,15 @@ export function buildReceiptHtml(
       `<div class="line"><div class="name">${escapeHtml(line.name)}</div>${row(
         `${line.quantity} x ${formatMoney(line.unitPriceCents)}`,
         formatMoney(line.lineTotalCents)
-      )}</div>`
+      )}${line.discountCents > 0 ? row('ส่วนลด', `-${formatMoney(line.discountCents)}`) : ''}</div>`
   )
   const cashReceivedCents = data.paymentMethod === 'CASH' ? data.cashReceivedCents : null
   const totals = [
     row('รวม', formatMoney(data.subtotalCents)),
-    data.discountCents > 0 ? row('ส่วนลด', formatMoney(data.discountCents)) : '',
-    data.memberDiscountCents > 0 ? row('ส่วนลดสมาชิก', formatMoney(data.memberDiscountCents)) : '',
+    data.discountCents > 0 ? row('ส่วนลดท้ายบิล', `-${formatMoney(data.discountCents)}`) : '',
+    data.memberDiscountCents > 0
+      ? row('ส่วนลดสมาชิก', `-${formatMoney(data.memberDiscountCents)}`)
+      : '',
     `<div class="total">${row('ยอดสุทธิ', formatMoney(data.totalCents))}</div>`,
     row('ชำระโดย', PAYMENT_LABELS[data.paymentMethod]),
     cashReceivedCents !== null

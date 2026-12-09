@@ -84,6 +84,8 @@ export const saleItems = sqliteTable('sale_items', {
   productName: text('product_name').notNull(),
   priceCents: integer('price_cents').notNull(),
   quantity: integer('quantity').notNull(),
+  // The line's own discount; totalCents is already net of it.
+  discountCents: integer('discount_cents').notNull().default(0),
   totalCents: integer('total_cents').notNull()
 })
 

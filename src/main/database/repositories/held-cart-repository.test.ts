@@ -116,6 +116,56 @@ describe('held cart repository', () => {
     expect(listHeldCarts(client.db)).toEqual([])
   })
 
+  it('keeps a line discount across hold and resume', () => {
+    const coke = addProduct('111', 'Coke')
+    const water = addProduct('222', 'Water', 1000)
+    const held = holdCart(
+      client.db,
+      input({
+        items: [{ ...line(coke, 2), discount: { mode: 'PERCENT', input: '10' } }, line(water)]
+      })
+    )
+
+    expect(held.totalCents).toBe(5000)
+    const result = resumeHeldCart(client.db, held.id)
+    expect(result.status).toBe('RESUMED')
+    if (result.status !== 'RESUMED') return
+    expect(result.items[0].discount).toEqual({ mode: 'PERCENT', input: '10' })
+    expect(result.items[1]).not.toHaveProperty('discount')
+  })
+
+  it('resumes a cart held without line discounts', () => {
+    const held = holdCart(client.db, input({ items: [line(addProduct('111', 'Coke'))] }))
+
+    const result = resumeHeldCart(client.db, held.id)
+
+    expect(result.status).toBe('RESUMED')
+    if (result.status !== 'RESUMED') return
+    expect(result.items[0]).not.toHaveProperty('discount')
+  })
+
+  it('rejects a line discount with an unknown mode or a non-text input', () => {
+    const coke = addProduct('111', 'Coke')
+    const invalidDiscounts: unknown[] = [
+      { mode: 'FREE', input: '10' },
+      { mode: 'BAHT', input: 10 },
+      { mode: 'PERCENT' },
+      null,
+      'BAHT'
+    ]
+
+    for (const discount of invalidDiscounts) {
+      const hold = (): unknown =>
+        holdCart(
+          client.db,
+          input({ items: [{ ...line(coke), discount } as HoldCartInput['items'][number]] })
+        )
+      expect(hold).toThrow(HeldCartValidationError)
+      expect(hold).toThrow('Invalid held cart line discount')
+    }
+    expect(listHeldCarts(client.db)).toEqual([])
+  })
+
   it('resumes a held cart only once', () => {
     const held = holdCart(client.db, input({ items: [line(addProduct('111', 'Coke'))] }))
 

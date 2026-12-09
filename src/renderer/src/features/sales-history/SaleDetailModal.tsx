@@ -79,10 +79,22 @@ function SaleDetailModal({
           <tbody>
             {sale.items.map((item) => (
               <tr key={item.id}>
-                <td>{item.productName}</td>
+                <td>
+                  {item.productName}
+                  {item.discountCents > 0 && (
+                    <div className="sale-detail-meta">
+                      {`Discount −${Money.fromCents(item.discountCents).format()}`}
+                    </div>
+                  )}
+                </td>
                 <td className="cell-price">{Money.fromCents(item.priceCents).format()}</td>
                 <td className="cell-stock">{item.quantity}</td>
-                <td className="cell-price">{Money.fromCents(item.totalCents).format()}</td>
+                {/* Before the line's discount; totalCents is after it. */}
+                <td className="cell-price">
+                  {Money.fromCents(item.totalCents)
+                    .add(Money.fromCents(item.discountCents))
+                    .format()}
+                </td>
               </tr>
             ))}
           </tbody>

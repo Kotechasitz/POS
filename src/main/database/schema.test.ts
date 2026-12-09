@@ -172,6 +172,20 @@ describe('database schema', () => {
     sqlite.close()
   })
 
+  it('adds a line discount to sale_items that defaults to 0', () => {
+    const sqlite = new Database(':memory:')
+    migrate(drizzle(sqlite), { migrationsFolder: './drizzle' })
+    const column = (
+      sqlite.prepare('PRAGMA table_info(sale_items)').all() as {
+        name: string
+        notnull: number
+        dflt_value: string
+      }[]
+    ).find((c) => c.name === 'discount_cents')
+    expect(column).toMatchObject({ notnull: 1, dflt_value: '0' })
+    sqlite.close()
+  })
+
   it('rejects a duplicate barcode', () => {
     const sqlite = new Database(':memory:')
     const db = drizzle(sqlite)

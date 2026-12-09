@@ -52,6 +52,16 @@ function validateLine(line: SaleLineInput): void {
       `Sale line price must be a non-negative integer, got ${line.unitPriceCents}`
     )
   }
+  const discountCents = line.discountCents ?? 0
+  if (
+    !Number.isInteger(discountCents) ||
+    discountCents < 0 ||
+    discountCents > Money.fromCents(line.unitPriceCents).multiply(line.quantity).cents
+  ) {
+    throw new SaleValidationError(
+      `Item discount must be between 0 and the line total, got ${discountCents}`
+    )
+  }
 }
 
 function validatePaymentMethod(paymentMethod: PaymentMethod): void {
@@ -136,7 +146,10 @@ export function completeSale(
 
       // Global Constraints: money math always goes through Money, never raw
       // +/* on cents.
-      const lineTotal = Money.fromCents(line.unitPriceCents).multiply(line.quantity)
+      const lineDiscountCents = line.discountCents ?? 0
+      const lineTotal = Money.fromCents(line.unitPriceCents)
+        .multiply(line.quantity)
+        .subtract(Money.fromCents(lineDiscountCents))
       const lineTotalCents = lineTotal.cents
       subtotal = subtotal.add(lineTotal)
 
@@ -155,6 +168,7 @@ export function completeSale(
         productName: line.productName,
         priceCents: line.unitPriceCents,
         quantity: line.quantity,
+        discountCents: lineDiscountCents,
         totalCents: lineTotalCents
       }
     })

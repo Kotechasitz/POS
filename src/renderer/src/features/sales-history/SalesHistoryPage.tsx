@@ -11,8 +11,11 @@ import { toLocalDateString } from '../../../../shared/receiving'
 import { toUserMessage } from '../../lib/ipcError'
 import { formatDateTime } from '../../lib/formatDate'
 
+// Line, bill and member discounts together.
 function totalDiscount(sale: SaleListItem): Money {
-  return Money.fromCents(sale.discountCents).add(Money.fromCents(sale.memberDiscountCents))
+  return Money.fromCents(sale.lineDiscountCents)
+    .add(Money.fromCents(sale.discountCents))
+    .add(Money.fromCents(sale.memberDiscountCents))
 }
 
 function SalesHistoryPage(): React.JSX.Element {

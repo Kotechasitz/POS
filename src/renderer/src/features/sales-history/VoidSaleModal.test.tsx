@@ -9,6 +9,7 @@ const sale: SaleListItem = {
   billNumber: 7,
   totalCents: 4000,
   discountCents: 0,
+  lineDiscountCents: 0,
   memberDiscountCents: 0,
   memberName: null,
   memberPhone: null,

@@ -5,6 +5,8 @@ export interface SaleLineInput {
   productName: string
   unitPriceCents: number
   quantity: number
+  // Satang off the whole line, not per unit; missing means 0.
+  discountCents?: number
 }
 
 export interface SaleItemRecord {
@@ -14,6 +16,8 @@ export interface SaleItemRecord {
   productName: string
   priceCents: number
   quantity: number
+  discountCents: number
+  // priceCents × quantity − discountCents
   totalCents: number
 }
 

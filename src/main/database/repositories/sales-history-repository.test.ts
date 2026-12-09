@@ -273,6 +273,52 @@ describe('listSales', () => {
     ])
     expect(firstRefund + secondRefund).toBe(fully.totalCents)
   })
+
+  it('sums line discounts per bill', () => {
+    const food = createProduct(client.db, {
+      barcode: '111',
+      name: 'Food',
+      priceCents: 10000,
+      stock: 50
+    })
+    const toy = createProduct(client.db, {
+      barcode: '222',
+      name: 'Toy',
+      priceCents: 10000,
+      stock: 50
+    })
+    const lineOf = (
+      product: typeof food,
+      quantity: number,
+      discountCents?: number
+    ): SaleLineInput => ({
+      productId: product.id,
+      productName: product.name,
+      unitPriceCents: product.priceCents,
+      quantity,
+      ...(discountCents === undefined ? {} : { discountCents })
+    })
+    const discounted = completeSale(
+      client.db,
+      [lineOf(food, 2, 2000), lineOf(toy, 1, 5000)],
+      'CASH'
+    )
+    const plain = completeSale(client.db, [lineOf(food, 1)], 'CASH')
+    // Two returns of the same line: a direct join on returns or return lines would count it twice.
+    returnLines(client, discounted, [
+      { saleItemId: discounted.items[0].id, quantity: 1, restock: true }
+    ])
+    returnLines(client, discounted, [
+      { saleItemId: discounted.items[0].id, quantity: 1, restock: true }
+    ])
+
+    const list = listSales(client.db)
+    expect(list.find((row) => row.id === discounted.id)).toMatchObject({
+      lineDiscountCents: 7000,
+      returnState: 'PARTIAL'
+    })
+    expect(list.find((row) => row.id === plain.id)).toMatchObject({ lineDiscountCents: 0 })
+  })
 })
 
 describe('getSaleWithItems', () => {
