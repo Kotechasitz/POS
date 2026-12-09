@@ -26,6 +26,7 @@ import type {
   StockCountItemRecord,
   StockCountSummary
 } from '../shared/stockCount'
+import type { ExpenseInput, ExpenseRecord, MonthSummary, StockValue } from '../shared/moneyReport'
 import type { BackupInfo, BackupStatus } from '../shared/backup'
 import type { MemberInput, MemberRecord } from '../shared/member'
 import type { HeldCartSummary, HoldCartInput, ResumeHeldCartResult } from '../shared/heldCart'
@@ -103,6 +104,13 @@ declare global {
         ) => Promise<PaymentMethodBreakdown[]>
         topProducts: (limit?: number) => Promise<TopProduct[]>
         lowStock: (warnDays?: number) => Promise<LowStockRow[]>
+      }
+      money: {
+        addExpense: (input: ExpenseInput) => Promise<ExpenseRecord>
+        updateExpense: (id: string, input: ExpenseInput) => Promise<ExpenseRecord>
+        deleteExpense: (id: string) => Promise<void>
+        stockValue: () => Promise<StockValue>
+        month: (month: string) => Promise<MonthSummary>
       }
       salesHistory: {
         list: () => Promise<SaleListItem[]>

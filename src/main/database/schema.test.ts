@@ -20,6 +20,7 @@ describe('database schema', () => {
 
     expect(tables).toEqual([
       'categories',
+      'expenses',
       'held_carts',
       'members',
       'product_repacks',
@@ -121,6 +122,21 @@ describe('database schema', () => {
     expect(() => insert.run('r2')).toThrow(
       /UNIQUE constraint failed: stock_receipts.stock_transaction_id/
     )
+    sqlite.close()
+  })
+
+  it('indexes expenses by expense_date', () => {
+    const sqlite = new Database(':memory:')
+    migrate(drizzle(sqlite), { migrationsFolder: './drizzle' })
+
+    const plan = sqlite
+      .prepare(
+        'EXPLAIN QUERY PLAN SELECT * FROM expenses WHERE expense_date >= ? AND expense_date <= ?'
+      )
+      .all('2026-12-01', '2026-12-31')
+      .map((row) => (row as { detail: string }).detail)
+
+    expect(plan.join(' ')).toContain('USING INDEX expenses_expense_date_idx')
     sqlite.close()
   })
 

@@ -13,9 +13,11 @@ import { createDbClient, type DbClient } from '../client'
 import { stockReceipts, stockTransactions } from '../schema'
 import { createProduct, getProductById, searchProducts, updateProduct } from './product-repository'
 import { completeSale } from './sale-repository'
+import { createReturn } from './return-repository'
 import { getStockHistory } from './stock-history-repository'
 import {
   getExpiringStock,
+  getStockValue,
   receiveStock,
   ReceivingValidationError,
   remainingByReceipt,
@@ -357,6 +359,117 @@ describe('receiving repository', () => {
           ReceivingValidationError
         )
       }
+    })
+  })
+
+  describe('getStockValue', () => {
+    const atCost = (unitCostCents: number | null): Partial<ReceiptDetailsInput> => ({
+      unitCostCents
+    })
+
+    // Sells one unit and takes it back into stock, which adds a RETURN receipt with no cost.
+    function sellAndReturnOne(product: ProductRecord): void {
+      const sale = completeSale(
+        client.db,
+        [{ productId: product.id, productName: product.name, unitPriceCents: 100, quantity: 1 }],
+        'CASH'
+      )
+      createReturn(client.db, {
+        saleId: sale.id,
+        reason: 'Changed mind',
+        refundMethod: 'CASH',
+        lines: [{ saleItemId: sale.items[0].id, quantity: 1, restock: true }]
+      })
+    }
+
+    it('is zero with no products', () => {
+      expect(getStockValue(client.db)).toEqual({ valueCents: 0, unknownCostQuantity: 0 })
+    })
+
+    it('values one receipt at its cost', () => {
+      receive(addProduct('1', 'Cat Food', 0), 10, null, atCost(5000))
+
+      expect(getStockValue(client.db)).toEqual({ valueCents: 50000, unknownCostQuantity: 0 })
+    })
+
+    it('values the stock left at the newest receipts first', () => {
+      const product = addProduct('1', 'Cat Food', 0)
+      receive(product, 10, null, atCost(4000))
+      receive(product, 10, null, atCost(5000))
+      sell(product, 8)
+
+      expect(getStockValue(client.db)).toEqual({ valueCents: 58000, unknownCostQuantity: 0 })
+    })
+
+    it('counts stock beyond what was received as cost unknown', () => {
+      const product = addProduct('1', 'Cat Food', 0)
+      receive(product, 10, null, atCost(5000))
+      updateProduct(client.db, product.id, { stock: 15 })
+
+      expect(getStockValue(client.db)).toEqual({ valueCents: 50000, unknownCostQuantity: 5 })
+    })
+
+    it('counts all the stock of a product with no receipts as cost unknown', () => {
+      const product = addProduct('1', 'Cat Food', 0)
+      updateProduct(client.db, product.id, { stock: 7 })
+
+      expect(getStockValue(client.db)).toEqual({ valueCents: 0, unknownCostQuantity: 7 })
+
+      receive(addProduct('2', 'Dog Food', 0), 10, null, atCost(5000))
+
+      expect(getStockValue(client.db)).toEqual({ valueCents: 50000, unknownCostQuantity: 7 })
+    })
+
+    it('counts a receipt with no cost as cost unknown', () => {
+      receive(addProduct('1', 'Cat Food', 0), 10)
+
+      expect(getStockValue(client.db)).toEqual({ valueCents: 0, unknownCostQuantity: 10 })
+    })
+
+    it('counts a cost of 0 as known', () => {
+      receive(addProduct('1', 'Cat Food', 0), 10, null, atCost(0))
+
+      expect(getStockValue(client.db)).toEqual({ valueCents: 0, unknownCostQuantity: 0 })
+    })
+
+    it('skips a returned unit with no cost, so it takes the cost of the receipt it came from', () => {
+      const product = addProduct('1', 'Cat Food', 0)
+      receive(product, 10, null, atCost(5000))
+      sellAndReturnOne(product)
+
+      expect(getStockValue(client.db)).toEqual({ valueCents: 50000, unknownCostQuantity: 0 })
+
+      const [returned] = remainingByReceipt(client.db, product.id)
+      expect(returned.receipt.source).toBe('RETURN')
+      updateReceiptDetails(client.db, returned.receipt.id, { ...NO_DETAILS, unitCostCents: 3000 })
+
+      expect(getStockValue(client.db)).toEqual({ valueCents: 48000, unknownCostQuantity: 0 })
+    })
+
+    it('takes what was written off tied to a receipt off its value', () => {
+      const product = addProduct('1', 'Cat Food', 0)
+      receive(product, 10, null, atCost(5000))
+      const [lot] = remainingByReceipt(client.db, product.id)
+      writeOffStock(client.db, {
+        productId: product.id,
+        receiptId: lot.receipt.id,
+        quantity: 4,
+        reason: 'DAMAGED',
+        note: null
+      })
+
+      expect(getStockValue(client.db)).toEqual({ valueCents: 30000, unknownCostQuantity: 0 })
+    })
+
+    it('counts inactive products and leaves out products with no stock', () => {
+      const inactive = addProduct('1', 'Cat Food', 0)
+      receive(inactive, 2, null, atCost(5000))
+      updateProduct(client.db, inactive.id, { isActive: false })
+      const soldOut = addProduct('2', 'Dog Food', 0)
+      receive(soldOut, 10, null, atCost(5000))
+      updateProduct(client.db, soldOut.id, { stock: 0 })
+
+      expect(getStockValue(client.db)).toEqual({ valueCents: 10000, unknownCostQuantity: 0 })
     })
   })
 

@@ -113,6 +113,13 @@
       "when": 1796748490080,
       "tag": "0015_volatile_paper_doll",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1796790510883,
+      "tag": "0016_gorgeous_mandarin",
+      "breakpoints": true
     }
   ]
 }

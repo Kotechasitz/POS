@@ -59,6 +59,20 @@ describe('App', () => {
       receiving: {
         expiring: vi.fn().mockResolvedValue([])
       },
+      money: {
+        stockValue: vi.fn().mockResolvedValue({ valueCents: 0, unknownCostQuantity: 0 }),
+        month: vi.fn().mockImplementation((month: string) =>
+          Promise.resolve({
+            month,
+            salesCents: 0,
+            refundCents: 0,
+            goodsCents: 0,
+            goodsNoCostQuantity: 0,
+            otherExpenseCents: 0,
+            expenses: []
+          })
+        )
+      },
       salesHistory: {
         list: vi.fn().mockResolvedValue([]),
         detail: vi.fn()
@@ -183,6 +197,22 @@ describe('App', () => {
     await user.click(screen.getByRole('button', { name: 'Dashboard' }))
 
     await waitFor(() => expect(screen.getByText('Total Sales')).toBeInTheDocument())
+  })
+
+  it('has a Money tab right after Dashboard, which opens the Money screen', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    const tabs = within(screen.getByRole('navigation'))
+      .getAllByRole('button')
+      .map((tab) => tab.textContent)
+
+    expect(tabs.indexOf('Money')).toBe(tabs.indexOf('Dashboard') + 1)
+
+    await user.click(screen.getByRole('button', { name: 'Money' }))
+
+    expect(screen.getByRole('heading', { name: 'Money' })).toBeInTheDocument()
+    expect(await screen.findByText('No expenses this month')).toBeInTheDocument()
+    expect(window.api.money.month).toHaveBeenCalled()
   })
 
   it('switches to the Sales History screen when its tab is clicked', async () => {

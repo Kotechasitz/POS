@@ -37,6 +37,7 @@ import { registerReceiptHandlers } from './ipc/register-receipt-handlers'
 import { registerReceivingHandlers } from './ipc/register-receiving-handlers'
 import { registerWriteOffHandlers } from './ipc/register-write-off-handlers'
 import { registerStockCountHandlers } from './ipc/register-stock-count-handlers'
+import { registerMoneyHandlers } from './ipc/register-money-handlers'
 import { createElectronReceiptPrinting } from './printing/electron-receipt-printing'
 import { installQuitBackup } from './backup/quit-backup'
 import { readLastDataWrite, recoverInterruptedRestore } from './backup/backup-service'
@@ -183,6 +184,7 @@ app.whenReady().then(async () => {
   registerReceivingHandlers(dbClient.db)
   registerWriteOffHandlers(dbClient.db)
   registerStockCountHandlers(dbClient.db)
+  registerMoneyHandlers(dbClient.db)
   const backupHandlers = registerBackupHandlers({
     sqlite: dbClient.sqlite,
     closeDb: () => dbClient.sqlite.close(),

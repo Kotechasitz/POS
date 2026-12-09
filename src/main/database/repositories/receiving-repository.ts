@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { desc, eq, isNotNull, sql, type SQL } from 'drizzle-orm'
+import { desc, eq, gt, isNotNull, sql, type SQL } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import type { SubqueryWithSelection } from 'drizzle-orm/sqlite-core'
 import { products, stockReceipts, stockWriteOffs } from '../schema'
 import type { ProductRecord } from '../../../shared/product'
+import type { StockValue } from '../../../shared/moneyReport'
 import {
   EXPIRY_WINDOWS,
   type ExpiringStockRow,
@@ -36,7 +37,7 @@ type ReceiptRow = typeof stockReceipts.$inferSelect
 const NEWEST_FIRST = [desc(stockReceipts.receivedAt), desc(sql`${stockReceipts}.rowid`)]
 
 // Day count since 1970-01-01 for a real YYYY-MM-DD date, else null. UTC keeps every day 24 hours.
-function dayNumber(value: unknown): number | null {
+export function dayNumber(value: unknown): number | null {
   const match = typeof value === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(value) : null
   if (!match) {
     return null
@@ -234,6 +235,44 @@ export function updateReceiptDetails(
     tx.update(stockReceipts).set(clean).where(eq(stockReceipts.id, receiptId)).run()
     return toReceiptDetails({ ...existing, ...clean })
   })
+}
+
+// Every product with stock, inactive ones too: stock with no receipt, or a receipt with no cost,
+// is counted in unknownCostQuantity instead of the value.
+export function getStockValue(db: BetterSQLite3Database): StockValue {
+  const stocked = db
+    .select({ id: products.id, stock: products.stock })
+    .from(products)
+    .where(gt(products.stock, 0))
+    .all()
+  const written = writtenOffPerReceipt(db)
+  // A returned unit with no cost is left out, so the receipt it came from keeps its share.
+  const receipts = db
+    .select({
+      productId: stockReceipts.productId,
+      unitCostCents: stockReceipts.unitCostCents,
+      quantity: quantityAfterWriteOffs(written)
+    })
+    .from(stockReceipts)
+    .leftJoin(written, eq(written.receiptId, stockReceipts.id))
+    .where(sql`NOT (${stockReceipts.source} = 'RETURN' AND ${stockReceipts.unitCostCents} IS NULL)`)
+    .orderBy(...NEWEST_FIRST)
+    .all()
+  const byProduct = Map.groupBy(receipts, (row) => row.productId)
+
+  let valueCents = 0
+  let unknownCostQuantity = 0
+  for (const { id, stock } of stocked) {
+    let costed = 0
+    for (const { unitCostCents, remaining } of allocateStock(byProduct.get(id) ?? [], stock)) {
+      if (unitCostCents !== null) {
+        valueCents += remaining * unitCostCents
+        costed += remaining
+      }
+    }
+    unknownCostQuantity += stock - costed
+  }
+  return { valueCents, unknownCostQuantity }
 }
 
 // `today` is the caller's local calendar day (YYYY-MM-DD). Already-expired rows are included.

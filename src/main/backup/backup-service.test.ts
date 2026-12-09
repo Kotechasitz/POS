@@ -765,6 +765,43 @@ describe('backup service', () => {
       )
     })
 
+    it('restores a backup made before the expenses table existed', async () => {
+      const preExpensesMigrations = path.join(root, 'drizzle-0015')
+      fs.cpSync(path.resolve(__dirname, '../../../drizzle'), preExpensesMigrations, {
+        recursive: true
+      })
+      const journalPath = path.join(preExpensesMigrations, 'meta', '_journal.json')
+      const journal = JSON.parse(fs.readFileSync(journalPath, 'utf-8'))
+      journal.entries = journal.entries.filter((entry: { idx: number }) => entry.idx <= 15)
+      fs.writeFileSync(journalPath, JSON.stringify(journal))
+
+      const oldDbPath = path.join(root, 'old', 'pos.db')
+      fs.mkdirSync(path.dirname(oldDbPath))
+      const old = createDbClient(oldDbPath, preExpensesMigrations)
+      old.sqlite.exec(`
+        INSERT INTO products (id, barcode, name, price_cents, stock, created_at, updated_at)
+          VALUES ('p1', 'bc1', 'Water', 1000, 8, '2026-11-01T10:00:00.000Z', '2026-11-01T10:00:00.000Z');
+      `)
+      const tablesOf = (sqlite: Database.Database): string[] =>
+        (
+          sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as {
+            name: string
+          }[]
+        ).map((row) => row.name)
+      expect(tablesOf(old.sqlite)).not.toContain('expenses')
+      const backup = await createBackup(old.sqlite, imagesDir, backupRoot, at(0))
+      old.sqlite.close()
+
+      await restoreBackup(restoreOptions(backup.name))
+
+      client = createDbClient(dbPath, path.resolve(__dirname, '../../../drizzle'))
+      expect(tablesOf(client.sqlite)).toContain('expenses')
+      expect(client.sqlite.prepare('SELECT * FROM expenses').all()).toEqual([])
+      expect(client.sqlite.prepare('SELECT id, name, stock FROM products').all()).toEqual([
+        { id: 'p1', name: 'Water', stock: 8 }
+      ])
+    })
+
     it('rolls back and reports a RestoreSwapError when the swap fails after the database was closed', async () => {
       addProduct('Old')
       fs.writeFileSync(path.join(imagesDir, 'old.png'), 'old-image')

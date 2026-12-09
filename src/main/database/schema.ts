@@ -266,3 +266,20 @@ export const stockCountItems = sqliteTable(
     countIdIdx: index('stock_count_items_count_id_idx').on(table.countId)
   })
 )
+
+// Spending other than goods received; expense_date is the shop's calendar day (YYYY-MM-DD).
+export const expenses = sqliteTable(
+  'expenses',
+  {
+    id: text('id').primaryKey(),
+    expenseDate: text('expense_date').notNull(),
+    category: text('category').notNull(),
+    amountCents: integer('amount_cents').notNull(),
+    note: text('note'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull()
+  },
+  (table) => ({
+    expenseDateIdx: index('expenses_expense_date_idx').on(table.expenseDate)
+  })
+)

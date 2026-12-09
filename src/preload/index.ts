@@ -27,6 +27,7 @@ import type {
   StockCountItemRecord,
   StockCountSummary
 } from '../shared/stockCount'
+import type { ExpenseInput, ExpenseRecord, MonthSummary, StockValue } from '../shared/moneyReport'
 import type { BackupInfo, BackupStatus } from '../shared/backup'
 import type { MemberInput, MemberRecord } from '../shared/member'
 import type { HeldCartSummary, HoldCartInput, ResumeHeldCartResult } from '../shared/heldCart'
@@ -140,6 +141,16 @@ const api = {
       ipcRenderer.invoke('dashboard:topProducts', limit),
     lowStock: (warnDays?: number): Promise<LowStockRow[]> =>
       ipcRenderer.invoke('dashboard:lowStock', warnDays)
+  },
+  money: {
+    addExpense: (input: ExpenseInput): Promise<ExpenseRecord> =>
+      ipcRenderer.invoke('money:addExpense', input),
+    updateExpense: (id: string, input: ExpenseInput): Promise<ExpenseRecord> =>
+      ipcRenderer.invoke('money:updateExpense', id, input),
+    deleteExpense: (id: string): Promise<void> => ipcRenderer.invoke('money:deleteExpense', id),
+    stockValue: (): Promise<StockValue> => ipcRenderer.invoke('money:stockValue'),
+    // `month` is YYYY-MM.
+    month: (month: string): Promise<MonthSummary> => ipcRenderer.invoke('money:month', month)
   },
   salesHistory: {
     list: (): Promise<SaleListItem[]> => ipcRenderer.invoke('salesHistory:list'),

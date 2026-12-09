@@ -1477,6 +1477,70 @@ ul.alert-warning {
   }
 }
 
+/* ---- Money ---- */
+
+.money-lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  font-size: 14px;
+}
+
+.money-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.money-line dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.money-line-total {
+  font-weight: 700;
+}
+
+.money-result {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
+  font-size: 16px;
+}
+
+.money-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-ink-muted);
+}
+
+.money-month-nav {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.money-month-caption {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-ink-muted);
+}
+
+.money-month-name {
+  min-width: 160px;
+  text-align: center;
+  font-weight: 700;
+}
+
+.money-expenses-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
 /* ---- Sales History ---- */
 
 .sale-detail-meta {

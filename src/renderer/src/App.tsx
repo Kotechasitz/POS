@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import ProductsPage from './features/products/ProductsPage'
 import PosPage from './features/cart/PosPage'
 import DashboardPage from './features/dashboard/DashboardPage'
+import MoneyPage from './features/money/MoneyPage'
 import SalesHistoryPage from './features/sales-history/SalesHistoryPage'
 import BackupPage from './features/backup/BackupPage'
 import MembersPage from './features/members/MembersPage'
@@ -14,6 +15,7 @@ type Tab =
   | 'products'
   | 'stockCount'
   | 'dashboard'
+  | 'money'
   | 'salesHistory'
   | 'members'
   | 'backup'
@@ -75,6 +77,13 @@ function App(): React.JSX.Element {
         </button>
         <button
           type="button"
+          className={`nav-tab ${tab === 'money' ? 'is-active' : ''}`}
+          onClick={() => setTab('money')}
+        >
+          Money
+        </button>
+        <button
+          type="button"
           className={`nav-tab ${tab === 'salesHistory' ? 'is-active' : ''}`}
           onClick={() => setTab('salesHistory')}
         >
@@ -107,6 +116,7 @@ function App(): React.JSX.Element {
         {tab === 'products' && <ProductsPage />}
         {tab === 'stockCount' && <StockCountPage />}
         {tab === 'dashboard' && <DashboardPage />}
+        {tab === 'money' && <MoneyPage />}
         {tab === 'salesHistory' && <SalesHistoryPage />}
         {tab === 'members' && <MembersPage />}
         {tab === 'backup' && <BackupPage />}
