@@ -20,6 +20,12 @@ export class ExpenseValidationError extends Error {
 
 const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/
 
+export function assertMonth(month: unknown): asserts month is string {
+  if (typeof month !== 'string' || !MONTH_PATTERN.test(month)) {
+    throw new ExpenseValidationError('Month must be written YYYY-MM')
+  }
+}
+
 // The input comes straight from the renderer, so every field is checked; a missing field is an error.
 function validateExpense(input: ExpenseInput, now: Date): ExpenseInput {
   if (typeof input !== 'object' || input === null) {
@@ -34,6 +40,9 @@ function validateExpense(input: ExpenseInput, now: Date): ExpenseInput {
   }
   if (!EXPENSE_CATEGORIES.some((known) => known === category)) {
     throw new ExpenseValidationError('Choose a category from the list')
+  }
+  if (typeof amountCents === 'number' && amountCents > Number.MAX_SAFE_INTEGER) {
+    throw new ExpenseValidationError('Amount is too large')
   }
   if (!Number.isSafeInteger(amountCents) || amountCents <= 0) {
     throw new ExpenseValidationError('Amount must be more than 0')
@@ -98,9 +107,7 @@ export function deleteExpense(db: BetterSQLite3Database, id: string): void {
 
 // `month` is YYYY-MM. Newest date first; on the same date the expense recorded last comes first.
 export function listExpenses(db: BetterSQLite3Database, month: string): ExpenseRecord[] {
-  if (typeof month !== 'string' || !MONTH_PATTERN.test(month)) {
-    throw new ExpenseValidationError('Month must be written YYYY-MM')
-  }
+  assertMonth(month)
   // Stored rows hold validated categories.
   return db
     .select()

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { desc, eq, gt, isNotNull, sql, type SQL } from 'drizzle-orm'
+import { and, desc, eq, gt, isNotNull, sql, type SQL } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import type { SubqueryWithSelection } from 'drizzle-orm/sqlite-core'
 import { products, stockReceipts, stockWriteOffs } from '../schema'
@@ -254,8 +254,14 @@ export function getStockValue(db: BetterSQLite3Database): StockValue {
       quantity: quantityAfterWriteOffs(written)
     })
     .from(stockReceipts)
+    .innerJoin(products, eq(products.id, stockReceipts.productId))
     .leftJoin(written, eq(written.receiptId, stockReceipts.id))
-    .where(sql`NOT (${stockReceipts.source} = 'RETURN' AND ${stockReceipts.unitCostCents} IS NULL)`)
+    .where(
+      and(
+        gt(products.stock, 0),
+        sql`NOT (${stockReceipts.source} = 'RETURN' AND ${stockReceipts.unitCostCents} IS NULL)`
+      )
+    )
     .orderBy(...NEWEST_FIRST)
     .all()
   const byProduct = Map.groupBy(receipts, (row) => row.productId)

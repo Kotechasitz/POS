@@ -68,7 +68,8 @@ describe('expense repository', () => {
       [{ ...RENT, amountCents: -5 }, 'Amount must be more than 0'],
       [{ ...RENT, amountCents: 12.5 }, 'Amount must be more than 0'],
       [{ ...RENT, amountCents: '100' }, 'Amount must be more than 0'],
-      [{ ...RENT, amountCents: Number.MAX_SAFE_INTEGER + 1 }, 'Amount must be more than 0'],
+      [{ ...RENT, amountCents: Number.MAX_SAFE_INTEGER + 1 }, 'Amount is too large'],
+      [{ ...RENT, amountCents: Infinity }, 'Amount is too large'],
       [{ ...RENT, note: 5 }, 'Note must be text'],
       [{ ...RENT, note: undefined }, 'Note must be text'],
       [{ ...RENT, note: 'x'.repeat(201) }, 'Note must be 200 characters or fewer']

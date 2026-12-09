@@ -19,7 +19,6 @@ vi.mock('electron', () => ({
 import { registerMoneyHandlers } from './register-money-handlers'
 import { createDbClient, type DbClient } from '../database/client'
 import { listExpenses } from '../database/repositories/expense-repository'
-import { toLocalDateString } from '../../shared/receiving'
 import type { ExpenseInput, ExpenseRecord } from '../../shared/moneyReport'
 
 describe('registerMoneyHandlers', () => {
@@ -33,9 +32,8 @@ describe('registerMoneyHandlers', () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pos-ipc-money-'))
     client = createDbClient(path.join(dir, 'pos.db'), path.resolve(__dirname, '../../../drizzle'))
     registerMoneyHandlers(client.db)
-    const today = toLocalDateString(new Date())
-    input = { expenseDate: today, category: 'Rent', amountCents: 1200000, note: null }
-    month = today.slice(0, 7)
+    input = { expenseDate: '2026-11-15', category: 'Rent', amountCents: 1200000, note: null }
+    month = '2026-11'
   })
 
   afterEach(() => {

@@ -3,11 +3,11 @@ import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core'
 import { sales, saleReturns, stockReceipts } from '../schema'
 import type { MonthSummary } from '../../../shared/moneyReport'
-import { listExpenses } from './expense-repository'
+import { assertMonth, listExpenses } from './expense-repository'
 
 // `month` is YYYY-MM; its bounds follow the machine's local calendar, and every total is live.
 export function getMonthSummary(db: BetterSQLite3Database, month: string): MonthSummary {
-  // Checks the month before anything else reads it.
+  assertMonth(month)
   const expenses = listExpenses(db, month)
   const [year, monthNumber] = month.split('-').map(Number)
   const start = new Date(year, monthNumber - 1, 1).toISOString()

@@ -471,6 +471,15 @@ describe('receiving repository', () => {
 
       expect(getStockValue(client.db)).toEqual({ valueCents: 10000, unknownCostQuantity: 0 })
     })
+
+    it('leaves out a product sold down to no stock', () => {
+      const soldOut = addProduct('1', 'Cat Food', 0)
+      receive(soldOut, 10, null, atCost(5000))
+      sell(soldOut, 10)
+      receive(addProduct('2', 'Dog Food', 0), 4, null, atCost(3000))
+
+      expect(getStockValue(client.db)).toEqual({ valueCents: 12000, unknownCostQuantity: 0 })
+    })
   })
 
   describe('updateReceiptDetails', () => {
