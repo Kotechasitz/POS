@@ -16,6 +16,11 @@ import type { CreateReturnInput, SaleReturnRecord } from '../shared/returns'
 import type { StockHistoryEntry } from '../shared/stockHistory'
 import type { RepackInput, RepackLink, RepackResult } from '../shared/repack'
 import type {
+  ExportProductsResult,
+  ImportChooseResult,
+  ImportConfirmResult
+} from '../shared/productCsv'
+import type {
   ExpiringStockRow,
   ReceiptDetails,
   ReceiptDetailsInput,
@@ -55,7 +60,11 @@ const api = {
     getRepackLink: (bulkProductId: string): Promise<RepackLink | null> =>
       ipcRenderer.invoke('products:getRepackLink', bulkProductId),
     repack: (input: RepackInput): Promise<RepackResult> =>
-      ipcRenderer.invoke('products:repack', input)
+      ipcRenderer.invoke('products:repack', input),
+    exportCsv: (): Promise<ExportProductsResult> => ipcRenderer.invoke('products:exportCsv'),
+    importChoose: (): Promise<ImportChooseResult> => ipcRenderer.invoke('products:importChoose'),
+    importConfirm: (importId: string): Promise<ImportConfirmResult> =>
+      ipcRenderer.invoke('products:importConfirm', importId)
   },
   receiving: {
     receive: (input: ReceiveStockInput): Promise<ProductRecord> =>
@@ -186,6 +195,12 @@ const api = {
       ipcRenderer.invoke('receipt:print', saleId, copy),
     printTest: (): Promise<PrintResult> => ipcRenderer.invoke('receipt:printTest'),
     saveTestPdf: (): Promise<SaveTestPdfResult> => ipcRenderer.invoke('receipt:saveTestPdf')
+  },
+  labels: {
+    print: (productId: string, copies: number): Promise<PrintResult> =>
+      ipcRenderer.invoke('labels:print', productId, copies),
+    savePdf: (productId: string): Promise<SaveTestPdfResult> =>
+      ipcRenderer.invoke('labels:savePdf', productId)
   }
 }
 

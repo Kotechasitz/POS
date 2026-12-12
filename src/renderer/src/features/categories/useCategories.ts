@@ -9,6 +9,8 @@ export interface UseCategoriesResult {
   createCategory: (name: string) => Promise<CategoryRecord>
   updateCategory: (id: string, name: string) => Promise<CategoryRecord>
   deleteCategory: (id: string) => Promise<void>
+  // Reloads the list after a change made outside this hook (e.g. a CSV import).
+  refresh: () => Promise<void>
 }
 
 export function useCategories(): UseCategoriesResult {
@@ -91,5 +93,7 @@ export function useCategories(): UseCategoriesResult {
     [reload]
   )
 
-  return { categories, loading, error, createCategory, updateCategory, deleteCategory }
+  const refresh = useCallback(() => reload({ current: false }), [reload])
+
+  return { categories, loading, error, createCategory, updateCategory, deleteCategory, refresh }
 }

@@ -8,6 +8,8 @@ import StockHistoryModal from './StockHistoryModal'
 import RepackModal from './RepackModal'
 import ReceiveModal from './ReceiveModal'
 import WriteOffModal from './WriteOffModal'
+import ProductImportModal from './ProductImportModal'
+import LabelModal from './LabelModal'
 import { toUserMessage } from '../../lib/ipcError'
 import type {
   CreateProductInput,
@@ -48,7 +50,8 @@ function ProductsPage(): React.JSX.Element {
     error: categoriesError,
     createCategory,
     updateCategory,
-    deleteCategory
+    deleteCategory,
+    refresh: refreshCategories
   } = useCategories()
   const [categoryFilter, setCategoryFilter] = useState('')
   const [showCategoryManager, setShowCategoryManager] = useState(false)
@@ -64,6 +67,13 @@ function ProductsPage(): React.JSX.Element {
   const [repackError, setRepackError] = useState<string | null>(null)
   const [receiveProduct, setReceiveProduct] = useState<ProductRecord | null>(null)
   const [writeOffProduct, setWriteOffProduct] = useState<ProductRecord | null>(null)
+  const [labelProduct, setLabelProduct] = useState<ProductRecord | null>(null)
+  const [showImport, setShowImport] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [exportMessage, setExportMessage] = useState<{
+    tone: 'success' | 'danger'
+    text: string
+  } | null>(null)
 
   // If the category currently selected in the filter gets deleted (from the
   // Category Manager modal, which shares this same categories list), treat
@@ -122,6 +132,35 @@ function ProductsPage(): React.JSX.Element {
     void refresh()
   }
 
+  async function handleExportClick(): Promise<void> {
+    setExporting(true)
+    setExportMessage(null)
+    try {
+      const result = await window.api.products.exportCsv()
+      if (result.status === 'SAVED') {
+        setExportMessage({ tone: 'success', text: `Exported ${result.count} products` })
+      }
+    } catch (err) {
+      // EBUSY: Excel (or another app) has the file open. EPERM: a protected folder or read-only file.
+      const message = err instanceof Error ? err.message : ''
+      let text = toUserMessage(err)
+      if (/\bEBUSY\b/.test(message)) {
+        text = 'Close the file in Excel (or any app using it) and try again'
+      } else if (/\bEPERM\b/.test(message)) {
+        text =
+          "Can't save there: the folder is protected or the file is read-only. Choose another folder."
+      }
+      setExportMessage({ tone: 'danger', text })
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  // An import can add categories as well as products. Both refreshes show their own errors.
+  function handleImported(): void {
+    void Promise.all([refresh(), refreshCategories()])
+  }
+
   async function handleSubmit(input: CreateProductInput | UpdateProductInput): Promise<void> {
     setSubmitting(true)
     setFormError(null)
@@ -175,6 +214,17 @@ function ProductsPage(): React.JSX.Element {
           >
             Manage Categories
           </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={handleExportClick}
+            disabled={exporting}
+          >
+            Export CSV
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={() => setShowImport(true)}>
+            Import CSV
+          </button>
         </div>
       </div>
 
@@ -195,6 +245,16 @@ function ProductsPage(): React.JSX.Element {
             {repackError}
           </p>
         )}
+        {exportMessage?.tone === 'success' && (
+          <p role="status" className="alert alert-success alert-inline">
+            {exportMessage.text}
+          </p>
+        )}
+        {exportMessage?.tone === 'danger' && (
+          <p role="alert" className="alert alert-danger alert-inline">
+            {exportMessage.text}
+          </p>
+        )}
         {/* Wait on both loads before rendering rows: mounting as soon as
             products arrive (without waiting on categories) would render
             every categorized product's category cell blank — not the
@@ -207,6 +267,7 @@ function ProductsPage(): React.JSX.Element {
             onRepack={handleRepackClick}
             onReceive={setReceiveProduct}
             onWriteOff={setWriteOffProduct}
+            onPrintLabel={setLabelProduct}
             categories={categories}
             query={query}
             categoryFilterActive={categoryFilterActive}
@@ -272,6 +333,18 @@ function ProductsPage(): React.JSX.Element {
           onWrittenOff={handleWrittenOff}
           onCancel={() => setWriteOffProduct(null)}
         />
+      )}
+
+      {labelProduct && (
+        <LabelModal
+          key={labelProduct.id}
+          product={labelProduct}
+          onClose={() => setLabelProduct(null)}
+        />
+      )}
+
+      {showImport && (
+        <ProductImportModal onClose={() => setShowImport(false)} onImported={handleImported} />
       )}
     </div>
   )

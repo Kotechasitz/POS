@@ -52,7 +52,8 @@ const noopHandlers = {
   onShowHistory: vi.fn(),
   onRepack: vi.fn(),
   onReceive: vi.fn(),
-  onWriteOff: vi.fn()
+  onWriteOff: vi.fn(),
+  onPrintLabel: vi.fn()
 }
 
 describe('ProductList', () => {
@@ -89,6 +90,7 @@ describe('ProductList', () => {
         onRepack={vi.fn()}
         onReceive={vi.fn()}
         onWriteOff={vi.fn()}
+        onPrintLabel={vi.fn()}
         categories={[]}
       />
     )
@@ -110,6 +112,7 @@ describe('ProductList', () => {
         onRepack={vi.fn()}
         onReceive={vi.fn()}
         onWriteOff={vi.fn()}
+        onPrintLabel={vi.fn()}
         categories={[]}
       />
     )
@@ -132,6 +135,7 @@ describe('ProductList', () => {
         onRepack={onRepack}
         onReceive={vi.fn()}
         onWriteOff={vi.fn()}
+        onPrintLabel={vi.fn()}
         categories={[]}
       />
     )
@@ -155,6 +159,7 @@ describe('ProductList', () => {
         onRepack={onRepack}
         onReceive={onReceive}
         onWriteOff={vi.fn()}
+        onPrintLabel={vi.fn()}
         categories={[]}
       />
     )
@@ -193,6 +198,27 @@ describe('ProductList', () => {
 
     expect(onWriteOff).toHaveBeenCalledWith(inactiveWithStock)
     expect(onWriteOff).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows a Print label button for active and inactive products and calls onPrintLabel', async () => {
+    const user = userEvent.setup()
+    const onPrintLabel = vi.fn()
+    render(
+      <ProductList
+        products={products}
+        {...noopHandlers}
+        onPrintLabel={onPrintLabel}
+        categories={[]}
+      />
+    )
+
+    expect(screen.getByRole('button', { name: 'Print label for Coca Cola' })).toHaveTextContent(
+      'Print label'
+    )
+    await user.click(screen.getByRole('button', { name: 'Print label for Water' }))
+
+    expect(onPrintLabel).toHaveBeenCalledWith(products[1])
+    expect(onPrintLabel).toHaveBeenCalledTimes(1)
   })
 
   it('shows the category name for a product with a category assigned', () => {

@@ -108,16 +108,17 @@ function receiptHtml(settings: ReceiptSettings, data: ReceiptData): string {
   return buildReceiptHtml(settings, data, readReceiptLogoDataUri(settings.logoFilename))
 }
 
-async function printHtml(
+// Prints any page sized to the paper width: silently to the named printer, else through the dialog.
+export async function printHtmlDocument(
   printing: ReceiptPrinting,
-  settings: ReceiptSettings,
-  data: ReceiptData
+  target: { printerName: string | null; paperWidthMm: number },
+  html: string
 ): Promise<PrintResult> {
-  const { printerName, paperWidthMm } = settings
+  const { printerName, paperWidthMm } = target
   try {
     return await withHiddenWindow(
       printing,
-      receiptHtml(settings, data),
+      html,
       async (window, heightPx): Promise<PrintResult> => {
         const silent = printerName !== null
         if (
@@ -159,6 +160,18 @@ async function printHtml(
   }
 }
 
+async function printHtml(
+  printing: ReceiptPrinting,
+  settings: ReceiptSettings,
+  data: ReceiptData
+): Promise<PrintResult> {
+  try {
+    return await printHtmlDocument(printing, settings, receiptHtml(settings, data))
+  } catch (err) {
+    return failed(err)
+  }
+}
+
 // Reads the sale itself, so a reprint shows exactly what was recorded, whatever the renderer has.
 export async function printReceipt(
   db: BetterSQLite3Database,
@@ -188,6 +201,39 @@ export async function printTestReceipt(
   return printHtml(printing, settings, SAMPLE_RECEIPT_DATA)
 }
 
+// Saves any page as a PDF sized to the paper width, to a path the user picks.
+export async function savePdfDocument(
+  printing: ReceiptPrinting,
+  paperWidthMm: number,
+  html: string,
+  defaultName: string
+): Promise<SaveTestPdfResult> {
+  try {
+    const pdf = await withHiddenWindow(printing, html, (window, heightPx) =>
+      withTimeout(
+        window.printToPDF({
+          pageSize: {
+            width: paperWidthMm / MM_PER_INCH,
+            height: heightPx / CSS_PX_PER_INCH
+          },
+          margins: { top: 0, bottom: 0, left: 0, right: 0 },
+          printBackground: true
+        }),
+        RECEIPT_STEP_TIMEOUT_MS,
+        RENDER_TIMEOUT_MESSAGE
+      )
+    )
+    const target = await printing.chooseSavePath(defaultName)
+    if (target === null) {
+      return { status: 'CANCELLED' }
+    }
+    await fs.promises.writeFile(target, pdf)
+    return { status: 'SAVED', path: target }
+  } catch (err) {
+    return failed(err)
+  }
+}
+
 export async function saveTestPdf(
   db: BetterSQLite3Database,
   printing: ReceiptPrinting
@@ -197,29 +243,12 @@ export async function saveTestPdf(
     return { status: 'NOT_CONFIGURED' }
   }
   try {
-    const pdf = await withHiddenWindow(
+    return await savePdfDocument(
       printing,
+      settings.paperWidthMm,
       receiptHtml(settings, SAMPLE_RECEIPT_DATA),
-      (window, heightPx) =>
-        withTimeout(
-          window.printToPDF({
-            pageSize: {
-              width: settings.paperWidthMm / MM_PER_INCH,
-              height: heightPx / CSS_PX_PER_INCH
-            },
-            margins: { top: 0, bottom: 0, left: 0, right: 0 },
-            printBackground: true
-          }),
-          RECEIPT_STEP_TIMEOUT_MS,
-          RENDER_TIMEOUT_MESSAGE
-        )
+      `receipt-test-${settings.paperWidthMm}mm.pdf`
     )
-    const target = await printing.chooseSavePath(`receipt-test-${settings.paperWidthMm}mm.pdf`)
-    if (target === null) {
-      return { status: 'CANCELLED' }
-    }
-    await fs.promises.writeFile(target, pdf)
-    return { status: 'SAVED', path: target }
   } catch (err) {
     return failed(err)
   }

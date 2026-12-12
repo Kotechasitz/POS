@@ -15,6 +15,11 @@ import type { CreateReturnInput, SaleReturnRecord } from '../shared/returns'
 import type { StockHistoryEntry } from '../shared/stockHistory'
 import type { RepackInput, RepackLink, RepackResult } from '../shared/repack'
 import type {
+  ExportProductsResult,
+  ImportChooseResult,
+  ImportConfirmResult
+} from '../shared/productCsv'
+import type {
   ExpiringStockRow,
   ReceiptDetails,
   ReceiptDetailsInput,
@@ -51,6 +56,9 @@ declare global {
         stockHistory: (productId: string) => Promise<StockHistoryEntry[]>
         getRepackLink: (bulkProductId: string) => Promise<RepackLink | null>
         repack: (input: RepackInput) => Promise<RepackResult>
+        exportCsv: () => Promise<ExportProductsResult>
+        importChoose: () => Promise<ImportChooseResult>
+        importConfirm: (importId: string) => Promise<ImportConfirmResult>
       }
       receiving: {
         receive: (input: ReceiveStockInput) => Promise<ProductRecord>
@@ -138,6 +146,10 @@ declare global {
         print: (saleId: string, copy: boolean) => Promise<PrintResult>
         printTest: () => Promise<PrintResult>
         saveTestPdf: () => Promise<SaveTestPdfResult>
+      }
+      labels: {
+        print: (productId: string, copies: number) => Promise<PrintResult>
+        savePdf: (productId: string) => Promise<SaveTestPdfResult>
       }
     }
   }

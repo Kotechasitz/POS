@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { toCsv } from './csv'
+import { toCsv, parseCsv, CsvParseError } from './csv'
 
 describe('toCsv', () => {
   it('joins headers and rows with commas and CRLF line endings', () => {
@@ -49,5 +49,43 @@ describe('toCsv', () => {
 
   it('leaves a normal field with no leading special character untouched', () => {
     expect(toCsv(['H'], [['Coke Zero']])).toBe('H\r\nCoke Zero')
+  })
+})
+
+describe('parseCsv', () => {
+  it('parseCsv reads quoted fields with commas, doubled quotes and line breaks', () => {
+    expect(parseCsv('a,"b,1","say ""hi""","x\r\ny"')).toEqual([['a', 'b,1', 'say "hi"', 'x\r\ny']])
+  })
+
+  it('parseCsv accepts CRLF, LF and a leading BOM and ignores one final line break', () => {
+    const expected = [
+      ['A', 'B'],
+      ['1', '2']
+    ]
+    expect(parseCsv('A,B\r\n1,2\r\n')).toEqual(expected)
+    expect(parseCsv('A,B\n1,2\n')).toEqual(expected)
+    expect(parseCsv('A,B\r1,2\r')).toEqual(expected)
+    expect(parseCsv('\uFEFFA,B\r\n1,2')).toEqual(expected)
+  })
+
+  it('parseCsv keeps empty fields and rows made only of empty fields', () => {
+    expect(parseCsv('a,,c\r\n,,\r\n')).toEqual([
+      ['a', '', 'c'],
+      ['', '', '']
+    ])
+  })
+
+  it('parseCsv throws CsvParseError when a quote is left open', () => {
+    expect(() => parseCsv('a,"b\r\nc,d')).toThrow(CsvParseError)
+  })
+
+  it('parseCsv reads back what toCsv wrote', () => {
+    const headers = ['Name', 'Note']
+    const rows = [
+      ['Dog, "Treats"', 'line1\nline2'],
+      ['อาหารแมว 1 กก.', 'say "hi"\r\nbye'],
+      ['', 'plain']
+    ]
+    expect(parseCsv(toCsv(headers, rows))).toEqual([headers, ...rows])
   })
 })

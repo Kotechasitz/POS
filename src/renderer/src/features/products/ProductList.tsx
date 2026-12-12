@@ -9,6 +9,7 @@ export interface ProductListProps {
   onRepack: (product: ProductRecord) => void
   onReceive: (product: ProductRecord) => void
   onWriteOff: (product: ProductRecord) => void
+  onPrintLabel: (product: ProductRecord) => void
   categories: CategoryRecord[]
   query?: string
   categoryFilterActive?: boolean
@@ -35,6 +36,7 @@ function ProductList({
   onRepack,
   onReceive,
   onWriteOff,
+  onPrintLabel,
   categories,
   query,
   categoryFilterActive
@@ -134,6 +136,14 @@ function ProductList({
                   </button>
                 </>
               )}
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => onPrintLabel(product)}
+                aria-label={`Print label for ${product.name}`}
+              >
+                Print label
+              </button>
               {/* Inactive products too: stock left on the shelf can still go off. */}
               {product.stock > 0 && (
                 <button

@@ -31,6 +31,7 @@
     "@electron-toolkit/utils": "^4.0.0",
     "better-sqlite3": "^13.0.3",
     "drizzle-orm": "^0.45.2",
+    "jsbarcode": "3.12.3",
     "zustand": "^5.0.15"
   },
   "devDependencies": {

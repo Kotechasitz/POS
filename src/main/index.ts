@@ -25,6 +25,7 @@ import {
 } from './database/db-path'
 import { products } from './database/schema'
 import { registerProductHandlers } from './ipc/register-product-handlers'
+import { registerProductCsvHandlers } from './ipc/register-product-csv-handlers'
 import { registerCategoryHandlers } from './ipc/register-category-handlers'
 import { registerSaleHandlers } from './ipc/register-sale-handlers'
 import { registerDashboardHandlers } from './ipc/register-dashboard-handlers'
@@ -34,6 +35,7 @@ import { registerHeldCartHandlers } from './ipc/register-held-cart-handlers'
 import { registerImageHandlers } from './ipc/register-image-handlers'
 import { registerBackupHandlers } from './ipc/register-backup-handlers'
 import { registerReceiptHandlers } from './ipc/register-receipt-handlers'
+import { registerLabelHandlers } from './ipc/register-label-handlers'
 import { registerReceivingHandlers } from './ipc/register-receiving-handlers'
 import { registerWriteOffHandlers } from './ipc/register-write-off-handlers'
 import { registerStockCountHandlers } from './ipc/register-stock-count-handlers'
@@ -173,6 +175,7 @@ app.whenReady().then(async () => {
   })
 
   registerProductHandlers(dbClient.db)
+  registerProductCsvHandlers(dbClient.db)
   registerCategoryHandlers(dbClient.db)
   registerSaleHandlers(dbClient.db)
   registerDashboardHandlers(dbClient.db)
@@ -180,7 +183,9 @@ app.whenReady().then(async () => {
   registerMemberHandlers(dbClient.db)
   registerHeldCartHandlers(dbClient.db)
   registerImageHandlers()
-  registerReceiptHandlers(dbClient.db, createElectronReceiptPrinting())
+  const printing = createElectronReceiptPrinting()
+  registerReceiptHandlers(dbClient.db, printing)
+  registerLabelHandlers(dbClient.db, printing)
   registerReceivingHandlers(dbClient.db)
   registerWriteOffHandlers(dbClient.db)
   registerStockCountHandlers(dbClient.db)

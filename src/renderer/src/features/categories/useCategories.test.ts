@@ -90,4 +90,19 @@ describe('useCategories', () => {
     expect(window.api.categories.update).toHaveBeenCalledWith('1', 'Drinks')
     expect(result.current.categories).toEqual([renamed])
   })
+
+  it('refresh reloads the list to pick up categories created elsewhere', async () => {
+    const { result } = renderHook(() => useCategories())
+    await waitFor(() => expect(result.current.loading).toBe(false))
+
+    const treats: CategoryRecord = { id: '3', name: 'Treats', createdAt: '', updatedAt: '' }
+    ;(window.api.categories.list as ReturnType<typeof vi.fn>).mockResolvedValue([beverages, treats])
+
+    await act(async () => {
+      await result.current.refresh()
+    })
+
+    expect(window.api.categories.list).toHaveBeenCalledTimes(2)
+    expect(result.current.categories).toEqual([beverages, treats])
+  })
 })

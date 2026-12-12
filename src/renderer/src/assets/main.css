@@ -1560,6 +1560,29 @@ ul.alert-warning {
   max-width: 640px;
 }
 
+/* Product import preview has seven columns; width: 100% of the backdrop still fits small windows. */
+.modal-panel.modal-panel-import {
+  max-width: 1100px;
+}
+
+.modal-panel-import .cell-nowrap {
+  white-space: nowrap;
+}
+
+.modal-panel-import .col-name {
+  min-width: 180px;
+}
+
+.modal-panel-import .col-messages {
+  min-width: 140px;
+}
+
+/* The reset removes list bullets; the instructions and per-row messages need them. */
+.modal-panel-import ul {
+  list-style: disc;
+  padding-left: 1.25em;
+}
+
 .return-items-table input[type='number'],
 .stock-count-table input[type='number'] {
   width: 72px;

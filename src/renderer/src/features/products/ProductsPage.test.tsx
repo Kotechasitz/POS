@@ -41,7 +41,10 @@ describe('ProductsPage', () => {
       products: {
         list: vi.fn().mockResolvedValue([existing]),
         create: vi.fn(),
-        update: vi.fn()
+        update: vi.fn(),
+        exportCsv: vi.fn(),
+        importChoose: vi.fn(),
+        importConfirm: vi.fn()
       },
       categories: {
         list: vi.fn().mockResolvedValue([beverages]),
@@ -556,6 +559,195 @@ describe('ProductsPage', () => {
 
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
       expect(create).not.toHaveBeenCalled()
+    })
+  })
+
+  it('has Export CSV and Import CSV buttons; Export CSV calls products.exportCsv and shows how many products were saved', async () => {
+    const user = userEvent.setup()
+    ;(window.api.products.exportCsv as ReturnType<typeof vi.fn>).mockResolvedValue({
+      status: 'SAVED',
+      count: 12
+    })
+    render(<ProductsPage />)
+    await waitFor(() => expect(screen.getByText('Water')).toBeInTheDocument())
+
+    expect(screen.getByRole('button', { name: 'Import CSV' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Export CSV' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Exported 12 products')
+    expect(window.api.products.exportCsv).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens the label dialog from Print label and prints that product', async () => {
+    const user = userEvent.setup()
+    const print = vi.fn().mockResolvedValue({ status: 'PRINTED' })
+    window.api.labels = { print, savePdf: vi.fn() } as unknown as Window['api']['labels']
+    render(<ProductsPage />)
+    await waitFor(() => expect(screen.getByText('Water')).toBeInTheDocument())
+
+    await user.click(screen.getByRole('button', { name: 'Print label for Water' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Print label — Water' })
+    await user.click(within(dialog).getByRole('button', { name: 'Print' }))
+
+    expect(await within(dialog).findByRole('status')).toHaveTextContent(
+      'Sent 1 label(s) to the printer'
+    )
+    expect(print).toHaveBeenCalledWith('1', 1)
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  describe('CSV export and import', () => {
+    const lockedMessage = 'Close the file in Excel (or any app using it) and try again'
+
+    it('disables Export CSV while exporting', async () => {
+      const user = userEvent.setup()
+      let resolveExport: (value: { status: 'SAVED'; count: number }) => void = () => {}
+      ;(window.api.products.exportCsv as ReturnType<typeof vi.fn>).mockReturnValue(
+        new Promise((resolve) => {
+          resolveExport = resolve
+        })
+      )
+      render(<ProductsPage />)
+      await waitFor(() => expect(screen.getByText('Water')).toBeInTheDocument())
+
+      await user.click(screen.getByRole('button', { name: 'Export CSV' }))
+
+      expect(screen.getByRole('button', { name: 'Export CSV' })).toBeDisabled()
+      await user.click(screen.getByRole('button', { name: 'Export CSV' }))
+      expect(window.api.products.exportCsv).toHaveBeenCalledTimes(1)
+
+      resolveExport({ status: 'SAVED', count: 1 })
+      expect(await screen.findByRole('status')).toHaveTextContent('Exported 1 products')
+      expect(screen.getByRole('button', { name: 'Export CSV' })).toBeEnabled()
+    })
+
+    it('tells the user to close the file in Excel when the export file is locked (EBUSY)', async () => {
+      const user = userEvent.setup()
+      ;(window.api.products.exportCsv as ReturnType<typeof vi.fn>).mockRejectedValue(
+        new Error(
+          "Error invoking remote method 'products:exportCsv': Error: EBUSY: resource busy or locked, open 'C:\\Users\\Shop\\products-2026-12-09.csv'"
+        )
+      )
+      render(<ProductsPage />)
+      await waitFor(() => expect(screen.getByText('Water')).toBeInTheDocument())
+
+      await user.click(screen.getByRole('button', { name: 'Export CSV' }))
+
+      expect((await screen.findByRole('alert')).textContent).toBe(lockedMessage)
+    })
+
+    it('tells the user to choose another folder when the export is not permitted (EPERM)', async () => {
+      const user = userEvent.setup()
+      ;(window.api.products.exportCsv as ReturnType<typeof vi.fn>).mockRejectedValue(
+        new Error(
+          "Error invoking remote method 'products:exportCsv': Error: EPERM: operation not permitted, open 'C:\\Windows\\System32\\products-2026-12-09.csv'"
+        )
+      )
+      render(<ProductsPage />)
+      await waitFor(() => expect(screen.getByText('Water')).toBeInTheDocument())
+
+      await user.click(screen.getByRole('button', { name: 'Export CSV' }))
+
+      const alert = await screen.findByRole('alert')
+      expect(alert.textContent).toBe(
+        "Can't save there: the folder is protected or the file is read-only. Choose another folder."
+      )
+      expect(alert).not.toHaveTextContent(lockedMessage)
+    })
+
+    it('shows any other export failure without the IPC wrapping', async () => {
+      const user = userEvent.setup()
+      ;(window.api.products.exportCsv as ReturnType<typeof vi.fn>).mockRejectedValue(
+        new Error("Error invoking remote method 'products:exportCsv': Error: Disk is full")
+      )
+      render(<ProductsPage />)
+      await waitFor(() => expect(screen.getByText('Water')).toBeInTheDocument())
+
+      await user.click(screen.getByRole('button', { name: 'Export CSV' }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(/^Disk is full$/)
+    })
+
+    it('shows no message when the save dialog is cancelled', async () => {
+      const user = userEvent.setup()
+      ;(window.api.products.exportCsv as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce({ status: 'SAVED', count: 3 })
+        .mockResolvedValueOnce({ status: 'CANCELLED' })
+      render(<ProductsPage />)
+      await waitFor(() => expect(screen.getByText('Water')).toBeInTheDocument())
+      await user.click(screen.getByRole('button', { name: 'Export CSV' }))
+      await screen.findByRole('status')
+
+      await user.click(screen.getByRole('button', { name: 'Export CSV' }))
+
+      await waitFor(() => expect(window.api.products.exportCsv).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Export CSV' })).toBeEnabled())
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+
+    it('reloads products and categories after an import so new categories show in the filter', async () => {
+      const user = userEvent.setup()
+      const treats: CategoryRecord = { id: '3', name: 'Treats', createdAt: '', updatedAt: '' }
+      const catFood: ProductRecord = {
+        ...secondExisting,
+        id: '3',
+        barcode: '333',
+        name: 'Cat Food'
+      }
+      ;(window.api.categories.list as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce([beverages])
+        .mockResolvedValue([beverages, treats])
+      ;(window.api.products.list as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce([existing])
+        .mockResolvedValue([existing, catFood])
+      ;(window.api.products.importChoose as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: 'PREVIEW',
+        preview: {
+          importId: 'import-1',
+          rows: [
+            {
+              line: 2,
+              barcode: '333',
+              name: 'Cat Food',
+              action: 'ADD',
+              changes: [],
+              warnings: [],
+              errors: []
+            }
+          ],
+          counts: { add: 1, update: 0, unchanged: 0, error: 0 },
+          newCategories: ['Treats']
+        }
+      })
+      ;(window.api.products.importConfirm as ReturnType<typeof vi.fn>).mockResolvedValue({
+        status: 'IMPORTED',
+        added: 1,
+        updated: 0,
+        categoriesCreated: 1
+      })
+      render(<ProductsPage />)
+      await waitFor(() => expect(screen.getByText('Water')).toBeInTheDocument())
+      expect(screen.queryByRole('option', { name: 'Treats' })).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Import CSV' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Import products' })
+      await user.click(within(dialog).getByRole('button', { name: 'Choose CSV file…' }))
+      await within(dialog).findByRole('table')
+      await user.click(within(dialog).getByRole('button', { name: 'Import' }))
+      expect(await within(dialog).findByRole('status')).toHaveTextContent(
+        'Imported 1 added, 0 updated'
+      )
+
+      expect(window.api.products.importConfirm).toHaveBeenCalledWith('import-1')
+      expect(await screen.findByRole('option', { name: 'Treats' })).toBeInTheDocument()
+      expect(window.api.categories.list).toHaveBeenCalledTimes(2)
+      expect(window.api.products.list).toHaveBeenCalledTimes(2)
+
+      await user.click(within(dialog).getByRole('button', { name: 'Close' }))
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(await screen.findByRole('cell', { name: 'Cat Food' })).toBeInTheDocument()
     })
   })
 
